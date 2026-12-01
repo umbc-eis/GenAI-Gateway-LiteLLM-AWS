@@ -6,7 +6,7 @@ only thing that changes between upgrades is the target.
 ```bash
 ./upgrade-litellm.sh --check               # resolve the target, report drift, change nothing
 ./upgrade-litellm.sh --to lts              # resolve lts to a version, then upgrade (default)
-./upgrade-litellm.sh --to v1.108.10        # upgrade to an explicit version
+./upgrade-litellm.sh --to v1.108.21        # upgrade to an explicit version
 ```
 
 Always run `--check` first. It is read-only and prints the target, the architecture
@@ -197,7 +197,9 @@ means repointing `DATABASE_URL`, and spend logs written after the snapshot are l
 Expect some benign log noise since v1.103.x: `Auto-router baseline observation could
 not be initialized` (a swallowed exception on an optional feature) and
 `_acount_pre_call_check_tokens: failed to count tokens` alongside Bedrock `CountTokens`
-400s for models that do not support that API.
+400s for models that do not support that API. Since at least late November 2026 the same
+line also appears as `failed to count tokens. Got - 'str' object has no attribute 'get'`,
+in bursts of hundreds; it predates v1.108.21 and the request still goes through.
 
 Behaviour changes that arrived with v1.104/v1.105 and apply here:
 
@@ -247,6 +249,39 @@ Production went v1.108.3 → v1.108.10 (LTS) on 2026-11-17 (task definition `:34
 snapshot `litellm-db-pre-v1-108-10-20261117-091143`). LTS patches only; no new
 migrations (220 → 220) and the pre-upgrade database check was clean.
 
+Production went v1.108.10 → v1.108.21 (LTS) on 2026-12-01 (task definition `:35`,
+snapshot `litellm-db-pre-v1-108-21-20261201-112931`). No new migrations; the
+pre-upgrade database check was clean.
+
+Behaviour changes in the v1.108.11–v1.108.21 LTS patches (none add a migration; checked
+on 2026-12-01 against the 60 models stored in the database):
+
+- **Keyless JSON-configured deployments get a 401** (v1.108.15). This applies only to
+  models whose provider is one of the 36 in `litellm/llms/openai_like/providers.json`
+  (`missing_json_provider_key_error` in `common_utils.py`), and only when no `api_key`,
+  global key or forwarded `Authorization` header is present. Every non-Bedrock model
+  here uses a named credential except `Unlimited-OCR-2`. The admin API hides its
+  provider and connection fields, so check its provider in the Admin UI: if it is a
+  JSON provider, give it an `api_key` (or a named credential) before upgrading.
+- **Azure `/openai/v1` deployments no longer fall back to `OPENAI_API_KEY`** (v1.108.16).
+  The five Azure models (`gpt-5.5`, `gpt-5.4-mini`, `GPT-5.4-nano`, `gpt-5.3-codex`,
+  `text-embedding-ada-002`) use named credentials, so they are unaffected as long as
+  each credential carries its own `api_key`.
+- Clientless MCP DCR bridges no longer get gateway-owned registration automatically
+  (v1.108.16; `LITELLM_MCP_DCR_GATEWAY_CLIENT=true` restores it). Only matters if MCP
+  OAuth bridges are configured.
+- Team admins get a 403 setting `os.environ/` values on team models (v1.108.11). No
+  stored model is team-scoped.
+- A partial index `LiteLLM_EndUserTable_restricted_idx` is built after migrations
+  (v1.108.17), not by a migration. The proxy builds it in the background with
+  `CREATE INDEX CONCURRENTLY` under LiteLLM's migration lock with short lock timeouts,
+  so three tasks booting together do not race the way v1.103 did. Check for invalid
+  indexes after the upgrade anyway.
+- Failed requests are no longer written as zero-cost spend and daily-usage rows
+  (v1.108.21). See OPERATIONS.md, "Junk rows in the daily spend tables".
+- v1.108.13 closes a `/key/info` hole that let a key with no user read other userless
+  keys.
+
 `scripts/check-db-settings.sh` checks the stored settings for string fallback targets,
 plus failed migrations and invalid indexes, from a one-off task (read-only, prints no
 secrets). Run it before an upgrade. The underlying query:
@@ -261,7 +296,7 @@ where param_name in ('router_settings', 'litellm_settings', 'general_settings');
 - Only the LiteLLM image is handled. The middleware image is unchanged and still
   deploys as `middleware:latest`, which is not pinned.
 - ECS only. The EKS path in the stack is untouched.
-- The migrations path is hardcoded to `python3.13` (still correct on v1.108.10). The
+- The migrations path is hardcoded to `python3.13` (still correct on v1.108.21). The
   script now aborts if either image lists no migrations there, rather than treating
   that as "nothing to apply".
 - The migration task runs the target image's `prisma migrate deploy`. It does not

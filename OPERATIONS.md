@@ -56,6 +56,10 @@ distinct bad key becomes its own row. A key-guessing burst therefore inflates th
 tables by one row per attempt. The Usage page aggregates them, so enough junk makes
 it time out and fall back to fetching hundreds of pages one by one.
 
+v1.108.21 stops recording failed requests as zero-cost spend and daily-usage rows
+(upstream PR #54608), which should end new junk of this kind. Confirm it after the
+upgrade before relying on it.
+
 That happened in September–October 2026 and the junk was deleted on 2026-10-13. The
 WAF rule `RateLimit-ModelsList` (`modules/base/waf.tf`) now throttles the endpoint the
 traffic used. If junk builds up again, this predicate removes it and nothing else:
