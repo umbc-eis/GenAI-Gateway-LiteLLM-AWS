@@ -6,7 +6,7 @@ only thing that changes between upgrades is the target.
 ```bash
 ./upgrade-litellm.sh --check               # resolve the target, report drift, change nothing
 ./upgrade-litellm.sh --to lts              # resolve lts to a version, then upgrade (default)
-./upgrade-litellm.sh --to v1.108.10        # upgrade to an explicit version
+./upgrade-litellm.sh --to v1.108.27        # upgrade to an explicit version
 ```
 
 Always run `--check` first. It is read-only and prints the target, the architecture
@@ -16,8 +16,9 @@ check, and the migrations that will run.
 
 Upstream publishes two moving channels on `ghcr.io/berriai/litellm`:
 
-- **`lts`**: the long-term support line, starting with 1.108 (a one-month pilot
-  from 2026-11-02, see <https://docs.litellm.ai/docs/enterprise/lts_pilot>). It gets
+- **`lts`**: the long-term support line, starting with 1.108 (a pilot from 2026-11-02,
+  first planned for one month and extended through 2026-12-31, see
+  <https://docs.litellm.ai/docs/enterprise/lts_pilot>). It gets
   backported fixes on `lts/1.108.x` and moves with every LTS patch. **This deployment
   tracks `lts`.**
 - **`main-stable`**: the regular stable channel. It is no longer guaranteed to match
@@ -44,7 +45,8 @@ LTS patch notes say "no action needed" relative to the *previous LTS patch* only
 Read the breaking-change callouts on every minor release in between. Use the curated
 notes at <https://docs.litellm.ai/release_notes>, not the GitHub PR lists.
 
-When the pilot ends, check the LTS pilot page before the next upgrade. The `lts`
+When the pilot ends (2026-12-31; the page does not say what follows), check the LTS
+pilot page before the next upgrade. The `lts`
 channel may move to a new line or stop.
 
 ## Why not `./deploy.sh`
@@ -197,7 +199,9 @@ means repointing `DATABASE_URL`, and spend logs written after the snapshot are l
 Expect some benign log noise since v1.103.x: `Auto-router baseline observation could
 not be initialized` (a swallowed exception on an optional feature) and
 `_acount_pre_call_check_tokens: failed to count tokens` alongside Bedrock `CountTokens`
-400s for models that do not support that API.
+400s for models that do not support that API. Since at least late November 2026 the same
+line also appears as `failed to count tokens. Got - 'str' object has no attribute 'get'`,
+in bursts of hundreds; it predates v1.108.21 and the request still goes through.
 
 Behaviour changes that arrived with v1.104/v1.105 and apply here:
 
@@ -247,8 +251,89 @@ Production went v1.108.3 → v1.108.10 (LTS) on 2026-11-17 (task definition `:34
 snapshot `litellm-db-pre-v1-108-10-20261117-091143`). LTS patches only; no new
 migrations (220 → 220) and the pre-upgrade database check was clean.
 
+Production went v1.108.10 → v1.108.21 (LTS) on 2026-12-01 (task definition `:35`,
+snapshot `litellm-db-pre-v1-108-21-20261201-112931`). No new migrations; the
+pre-upgrade database check was clean.
+
+Behaviour changes in the v1.108.11–v1.108.21 LTS patches (none add a migration; checked
+on 2026-12-01 against the 60 models stored in the database):
+
+- **Keyless JSON-configured deployments get a 401** (v1.108.15). This applies only to
+  models whose provider is one of the 36 in `litellm/llms/openai_like/providers.json`
+  (`missing_json_provider_key_error` in `common_utils.py`), and only when no `api_key`,
+  global key or forwarded `Authorization` header is present. Every non-Bedrock model
+  here uses a named credential except `Unlimited-OCR-2`. The admin API hides its
+  provider and connection fields, so check its provider in the Admin UI: if it is a
+  JSON provider, give it an `api_key` (or a named credential) before upgrading.
+- **Azure `/openai/v1` deployments no longer fall back to `OPENAI_API_KEY`** (v1.108.16).
+  The five Azure models (`gpt-5.5`, `gpt-5.4-mini`, `GPT-5.4-nano`, `gpt-5.3-codex`,
+  `text-embedding-ada-002`) use named credentials, so they are unaffected as long as
+  each credential carries its own `api_key`.
+- Clientless MCP DCR bridges no longer get gateway-owned registration automatically
+  (v1.108.16; `LITELLM_MCP_DCR_GATEWAY_CLIENT=true` restores it). Only matters if MCP
+  OAuth bridges are configured.
+- Team admins get a 403 setting `os.environ/` values on team models (v1.108.11). No
+  stored model is team-scoped.
+- A partial index `LiteLLM_EndUserTable_restricted_idx` is built after migrations
+  (v1.108.17), not by a migration. The proxy builds it in the background with
+  `CREATE INDEX CONCURRENTLY` under LiteLLM's migration lock with short lock timeouts,
+  so three tasks booting together do not race the way v1.103 did. Check for invalid
+  indexes after the upgrade anyway.
+- Failed requests are no longer written as zero-cost spend and daily-usage rows
+  (v1.108.21). See OPERATIONS.md, "Junk rows in the daily spend tables".
+- v1.108.13 closes a `/key/info` hole that let a key with no user read other userless
+  keys.
+
+Production went v1.108.21 → v1.108.27 (LTS) on 2026-12-08 (task definition `:36`,
+snapshot `litellm-db-pre-v1-108-27-20261208-111530`). The two new migrations were applied
+from the single migration task; the pre-upgrade database check was clean, and
+`drop_params` was set on the four Opus 5.5 / Fable deployments beforehand.
+
+Behaviour changes in the v1.108.22–v1.108.27 LTS patches (reviewed on 2026-12-08 against
+the 65 models stored in the database). v1.108.27 is the first patch since v1.108.3 to add
+migrations (220 → 222):
+
+- **Two new migrations, both new tables** (v1.108.27):
+  `20261029000000_add_background_response_settlement` and
+  `20261122000000_add_background_response_creator`. Each sets `lock_timeout = '10s'`
+  and uses `CREATE TABLE IF NOT EXISTS`. `--check` flags the second as a blocking
+  `CREATE INDEX`, but that index is on the table the same migration creates, so it is
+  empty and the build is instant. Expected, not a reason to stop.
+- **`reasoning_effort: "none"` on Opus 5.5, Fable and Mythos returns 400 unless
+  `drop_params` is set** (v1.108.24, #55852). Before, it returned 200 and the model kept
+  thinking (billed). The change also covers Bedrock Converse. The affected deployments
+  here are `claude-opus-5-5`, `claude-fable-5`, `claude-fable-5-1` and
+  `claude-fable-5-2`. Set `drop_params: true` on each of them before upgrading (in the
+  Admin UI's LiteLLM params for the model, not globally). With it set, `none` is dropped
+  and the model thinks as before. Any new Opus 5.5+ or Fable deployment needs the same
+  setting. `scripts/check-db-settings.sh` reports any global `drop_params`. The admin API
+  does not return a stored model's `drop_params`, and before v1.108.24 `none` answers 200
+  either way, so verify after the upgrade: a chat completion with
+  `reasoning_effort: "none"` to each of the four models should return 200, not 400. Related:
+  `claude-sonnet-5-5` now gets between-tools thinking for `none`, which can bill a few
+  more output tokens in agent loops, and Haiku 5.5 now really turns thinking off.
+- **Adaptive thinking with no effort defaults to `high` on non-Claude models via
+  `/v1/messages`** (v1.108.23, #55708). It was `medium`. This mainly affects Claude Code
+  pointed at Gemini, GPT, Kimi, GLM and similar reasoning models, and upstream measured
+  about twice the output tokens. An explicit effort from the client now wins over a small
+  thinking budget. **Accepted as-is on 2026-12-08**: no stored model sets a default
+  except `gpt-5.4-mini` and `GPT-5.4-nano` (`default_reasoning_effort: none`). To restore
+  the old level on a model, set `model_info.default_reasoning_effort: medium` (or a
+  deployment `reasoning_effort`).
+- `/v1beta/agents` returns 400 when a request sets the Gemini endpoint (v1.108.25). Not
+  used here: the Gemini models are `vertex_ai` and set no `api_base`.
+- Cancelled (499) and timed-out requests are now billed at the deployment's price instead
+  of $0 (v1.108.22), and Bedrock Invoke bills the service tier that actually served the
+  call (v1.108.26). Expect recorded spend to rise slightly.
+- Catalog prices with an effective time now apply without a restart (v1.108.27).
+- Fixes that matter here: `enable_pre_call_checks` no longer rejects valid multi-turn
+  Gemini tool conversations as too long (v1.108.27), Bedrock Converse no longer returns
+  400 on any `extra_body` (v1.108.22) or strips `null` from tool schemas (v1.108.24),
+  spurious `ExceededBudget` right after a counter reset is fixed (v1.108.24), and
+  `/ui` redirects no longer point at the internal hostname (v1.108.24).
+
 `scripts/check-db-settings.sh` checks the stored settings for string fallback targets,
-plus failed migrations and invalid indexes, from a one-off task (read-only, prints no
+plus a global `drop_params`, failed migrations and invalid indexes, from a one-off task (read-only, prints no
 secrets). Run it before an upgrade. The underlying query:
 
 ```sql
@@ -261,7 +346,7 @@ where param_name in ('router_settings', 'litellm_settings', 'general_settings');
 - Only the LiteLLM image is handled. The middleware image is unchanged and still
   deploys as `middleware:latest`, which is not pinned.
 - ECS only. The EKS path in the stack is untouched.
-- The migrations path is hardcoded to `python3.13` (still correct on v1.108.10). The
+- The migrations path is hardcoded to `python3.13` (still correct on v1.108.27). The
   script now aborts if either image lists no migrations there, rather than treating
   that as "nothing to apply".
 - The migration task runs the target image's `prisma migrate deploy`. It does not

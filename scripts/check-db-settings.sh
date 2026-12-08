@@ -6,6 +6,8 @@
 #   * fallback settings stored in LiteLLM_Config (STORE_MODEL_IN_DB). Since v1.108.1 a
 #     fallback target written as a string stops the proxy at startup.
 #   * enforce_fallback_model_access and cache_params.max_messages, if set
+#   * a global drop_params, if set. Since v1.108.24 reasoning_effort "none" on Opus 5.5
+#     and Fable answers 400 unless drop_params is on (globally or on the deployment)
 #   * unresolved failed Prisma migrations, which block every migration after them, and
 #     rolled-back attempts with whether they were since re-applied
 #   * INVALID indexes left by an interrupted CREATE INDEX CONCURRENTLY
@@ -70,8 +72,16 @@ async def main():
                 problems += [f'{r["param_name"]}.{k}: {b}' for b in string_targets(v[k])]
         if "enforce_fallback_model_access" in v:
             print("CHECK", r["param_name"], "enforce_fallback_model_access =", v["enforce_fallback_model_access"])
+        if "drop_params" in v:
+            print("CHECK", r["param_name"], "drop_params =", v["drop_params"])
         if r["param_name"] == "litellm_settings" and isinstance(v.get("cache_params"), dict):
             print("CHECK cache_params.max_messages =", v["cache_params"].get("max_messages", "<unset>"))
+    lset = next((r["param_value"] for r in rows if r["param_name"] == "litellm_settings"), None)
+    if isinstance(lset, str):
+        try: lset = json.loads(lset)
+        except Exception: pass
+    if not (isinstance(lset, dict) and "drop_params" in lset):
+        print("CHECK litellm_settings.drop_params = <unset> (only per-deployment drop_params applies)")
     print("CHECK string fallback targets:", json.dumps(problems) if problems else "none")
     # Prisma keeps the row of a rolled-back attempt alongside the row of the re-apply, so
     # historical rollbacks are reported separately from migrations that never finished.
