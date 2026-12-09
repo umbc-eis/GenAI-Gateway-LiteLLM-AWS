@@ -24,11 +24,51 @@ The proxy re-reads database config every `PROXY_CONFIG_RELOAD_INTERVAL_SECONDS`
 | Key | Value | Set |
 |---|---|---|
 | `disable_env_credential_login` | `true` | 2026-10-01 |
+| `user_header_mappings` | `[{"header_name": "X-OpenWebUI-User-Email", "litellm_user_role": "customer"}]` | 2026-12-09 |
 
 **Re-apply these after standing up any new environment** — they are not in version
 control and a fresh deploy does not set them. `disable_env_credential_login` turns off
 UI sign-in with the environment credentials; database users with their own passwords
 are unaffected, and the master key keeps working over the API either way.
+
+`user_header_mappings` turns the email Open WebUI forwards on every request into a
+LiteLLM customer, which is what the per-person budget below hangs on. Without it, Open
+WebUI traffic still works but nobody is capped. `/config/update` merges per key, so
+re-apply it alone without restating the other settings:
+
+```sh
+curl -s -X POST "$LITELLM_URL/config/update" -H "Authorization: Bearer $LITELLM_ADMIN_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"general_settings":{"user_header_mappings":[{"header_name":"X-OpenWebUI-User-Email","litellm_user_role":"customer"}]}}'
+```
+
+## Open WebUI per-person budgets
+
+Open WebUI users share one key and are capped per person as customers. All of this is
+database state:
+
+| Object | Setting |
+|---|---|
+| Budget `openwebui-default` | $20 per month |
+| Team `OpenWebUI` | the models Open WebUI users get; $100/day overall |
+| Key `open-webui-shared` | team `OpenWebUI`, models `all-team-models`, **Default Customer Budget** `openwebui-default` |
+| Customers | one per Open WebUI user, id = their email, `budget_id` = `openwebui-default` |
+
+Two things that are not obvious:
+
+- **Link every customer to the budget explicitly.** The key's Default Customer Budget is
+  applied in memory only; a customer LiteLLM creates on first use keeps `budget_id` null,
+  and the budget reset job skips those rows, so the person would hit the cap once and stay
+  blocked. The Open WebUI repo's `provision_user.py` and `scripts/backfill-customers.py`
+  create the linked rows. The key default is only a backstop.
+- **Keep the default on the key, not in `litellm_settings.max_end_user_budget_id`.** A
+  global default applies to every customer id from every key, and this proxy already has
+  thousands of customer ids from clients that send the OpenAI `user` field (Claude Code
+  session ids, for example). They would all be capped.
+
+Rotating `open-webui-shared` means re-setting its team and Default Customer Budget on the
+new key (Regenerate Key is Enterprise-only), then updating the key on the Open WebUI admin
+connection. Customers and their spend are unaffected.
 
 ## Sizing that differs from `.env.template`
 
