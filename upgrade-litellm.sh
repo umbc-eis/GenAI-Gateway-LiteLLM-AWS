@@ -20,12 +20,12 @@
 #     point: LiteLLM runs `prisma migrate deploy` at boot in every task, and three
 #     tasks racing deadlocked production on the v1.101.0 -> v1.103.2 upgrade
 #     (Postgres 40P01), marking a migration failed and blocking the rest
-#   * asserts the terraform plan touches only the task definition and service
+#   * asserts the tofu plan touches only the task definition and service
 #   * watches the rollout and prints the rollback command. The ECS deployment circuit
 #     breaker reverts a rollout whose tasks keep failing, but not one that comes up
 #     healthy and misbehaves
 #
-# Requires: aws, docker, terraform, python3, jq. See UPGRADING.md and OPERATIONS.md.
+# Requires: aws, docker, tofu (OpenTofu), python3, jq. See UPGRADING.md and OPERATIONS.md.
 
 set -Eeuo pipefail
 
@@ -60,7 +60,7 @@ info() { printf '    %s\n' "$*"; }
 warn() { printf '\033[33m    ! %s\033[0m\n' "$*" >&2; }
 die()  { printf '\033[31m\nERROR: %s\033[0m\n' "$*" >&2; exit 1; }
 
-for c in aws docker terraform python3 jq; do
+for c in aws docker tofu python3 jq; do
     command -v "$c" >/dev/null 2>&1 || die "$c is required but not installed"
 done
 
@@ -410,8 +410,8 @@ PLAN="$(mktemp -t litellm-upgrade-plan)"
 # The rendered plan carries secret variable values; mktemp creates it 0600.
 PLAN_JSON="$(mktemp -t litellm-upgrade-plan-json)"
 trap 'rm -f "$PLAN" "$PLAN_JSON"' EXIT
-( cd litellm-terraform-stack && terraform plan -input=false -lock-timeout=120s -out="$PLAN" >/dev/null )
-( cd litellm-terraform-stack && terraform show -json "$PLAN" ) > "$PLAN_JSON"
+( cd litellm-terraform-stack && tofu plan -input=false -lock-timeout=120s -out="$PLAN" >/dev/null )
+( cd litellm-terraform-stack && tofu show -json "$PLAN" ) > "$PLAN_JSON"
 
 # Refuse to apply anything beyond the task definition and service. A version bump has
 # no business touching RDS, the ALB, or Redis. The plan goes in by path, not on stdin:
@@ -441,7 +441,7 @@ if not any(i.endswith(":" + target) for i in litellm_imgs):
 print(f"    verified: new task definition uses litellm:{target}")
 PY
 
-( cd litellm-terraform-stack && terraform apply -input=false -auto-approve -lock-timeout=120s "$PLAN" >/dev/null )
+( cd litellm-terraform-stack && tofu apply -input=false -auto-approve -lock-timeout=120s "$PLAN" >/dev/null )
 rm -f "$PLAN" "$PLAN_JSON"
 info "applied"
 

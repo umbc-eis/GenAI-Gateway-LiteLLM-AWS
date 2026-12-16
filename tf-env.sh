@@ -5,11 +5,11 @@
 #   source ./tf-env.sh
 #
 # Why this exists: 53 root variables in litellm-terraform-stack/variables.tf have no
-# default, so `terraform plan` fails with "No value for required variable" unless every
+# default, so `tofu plan` fails with "No value for required variable" unless every
 # one is exported -- including provider API keys whose value is an empty string. Four
 # more (name, ecrLitellmRepository, ecrMiddlewareRepository, create_cluster) are
 # hardcoded in deploy.sh rather than read from .env, so they are not obvious from the
-# file alone. Running terraform by hand without this is the single biggest source of
+# file alone. Running tofu by hand without this is the single biggest source of
 # friction in this repo.
 #
 # deploy.sh does its own exporting inline and does not source this, so the two can
@@ -66,13 +66,13 @@ fi
 if [ -z "${TF_VAR_log_bucket_arn:-}" ]; then
     if [ -d "$_tf_env_repo_root/litellm-s3-log-bucket-terraform" ]; then
         TF_VAR_log_bucket_arn="$(cd "$_tf_env_repo_root/litellm-s3-log-bucket-terraform" \
-            && terraform output -raw LogBucketArn 2>/dev/null || true)"
+            && tofu output -raw LogBucketArn 2>/dev/null || true)"
         export TF_VAR_log_bucket_arn
     fi
 fi
 if [ -z "${TF_VAR_log_bucket_arn:-}" ]; then
     echo "tf-env.sh: could not resolve TF_VAR_log_bucket_arn from the log-bucket stack." >&2
-    echo "  Run 'terraform init' in litellm-s3-log-bucket-terraform, or export it yourself." >&2
+    echo "  Run 'tofu init' in litellm-s3-log-bucket-terraform, or export it yourself." >&2
     return 1
 fi
 
@@ -127,7 +127,7 @@ export TF_VAR_okta_issuer="${OKTA_ISSUER:-}"
 [ -n "${LANGFUSE_HOST:-}" ] && export TF_VAR_langfuse_host="$LANGFUSE_HOST"
 
 # Provider API keys. Required variables with no default: each must be exported even
-# when empty, or terraform refuses to plan.
+# when empty, or tofu refuses to plan.
 for _k in OPENAI_API_KEY AZURE_OPENAI_API_KEY AZURE_API_KEY ANTHROPIC_API_KEY \
           GROQ_API_KEY COHERE_API_KEY CO_API_KEY HF_TOKEN HUGGINGFACE_API_KEY \
           DATABRICKS_API_KEY GEMINI_API_KEY CODESTRAL_API_KEY MISTRAL_API_KEY \

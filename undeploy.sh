@@ -123,8 +123,8 @@ fi
 echo $ARCH
 
 cd litellm-s3-log-bucket-terraform
-LOG_BUCKET_NAME=$(terraform output -raw LogBucketName)
-LOG_BUCKET_ARN=$(terraform output -raw LogBucketArn)
+LOG_BUCKET_NAME=$(tofu output -raw LogBucketName)
+LOG_BUCKET_ARN=$(tofu output -raw LogBucketArn)
 
 CONFIG_PATH="../config/config.yaml"
 
@@ -227,8 +227,8 @@ encrypt = true
 EOF
 echo "Generated backend.hcl configuration"
 
-terraform init -backend-config=backend.hcl
-terraform destroy -auto-approve
+tofu init -backend-config=backend.hcl
+tofu destroy -auto-approve
 
 if [ $? -eq 0 ]; then
     echo "Undeployment successful"
@@ -248,8 +248,8 @@ encrypt = true
 EOF
 echo "Generated backend.hcl configuration"
 
-terraform init -backend-config=backend.hcl
-terraform destroy -auto-approve
+tofu init -backend-config=backend.hcl
+tofu destroy -auto-approve
 
 if [ $? -eq 0 ]; then
     echo "Undeployment successful"

@@ -9,7 +9,7 @@ APP_NAME=fakeserver
 source .env
 
 cd litellm-terraform-stack
-VPC_ID=$(terraform output -raw vpc_id)
+VPC_ID=$(tofu output -raw vpc_id)
 cd ..
 
 cd litellm-fake-llm-load-testing-server-terraform
@@ -62,7 +62,7 @@ encrypt = true
 EOF
 echo "Generated backend.hcl configuration"
 
-terraform init -backend-config=backend.hcl -reconfigure
-terraform destroy -auto-approve
+tofu init -backend-config=backend.hcl -reconfigure
+tofu destroy -auto-approve
 
 echo "destroyed"

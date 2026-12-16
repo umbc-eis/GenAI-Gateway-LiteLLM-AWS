@@ -9,7 +9,7 @@ APP_NAME=fakeserver
 source .env
 
 cd litellm-terraform-stack
-VPC_ID=$(terraform output -raw vpc_id)
+VPC_ID=$(tofu output -raw vpc_id)
 cd ..
 
 cd litellm-fake-llm-load-testing-server-terraform
@@ -67,14 +67,14 @@ encrypt = true
 EOF
 echo "Generated backend.hcl configuration"
 
-terraform init -backend-config=backend.hcl -reconfigure
-terraform apply -auto-approve
+tofu init -backend-config=backend.hcl -reconfigure
+tofu apply -auto-approve
 
 echo "deployed"
 
 if [ $? -eq 0 ]; then
-    LITELLM_ECS_CLUSTER=$(terraform output -raw fake_server_ecs_cluster)
-    LITELLM_ECS_TASK=$(terraform output -raw fake_server_ecs_task)
+    LITELLM_ECS_CLUSTER=$(tofu output -raw fake_server_ecs_cluster)
+    LITELLM_ECS_TASK=$(tofu output -raw fake_server_ecs_task)
 
     aws ecs update-service \
         --cluster $LITELLM_ECS_CLUSTER \

@@ -1,11 +1,38 @@
 terraform {
-  backend "s3" {}
+  required_version = ">= 1.13"
+
+  # use_lockfile: S3-native state locking (a .tflock object next to the state).
+  # Bucket, key and region come from backend.hcl, which deploy.sh generates.
+  backend "s3" {
+    use_lockfile = true
+  }
+
   required_providers {
-      helm = {
-        source  = "hashicorp/helm"
-        version = "~> 2.0"
-      }
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 6.75"
     }
+    helm = {
+      source  = "hashicorp/helm"
+      version = "~> 2.0"
+    }
+    kubernetes = {
+      source  = "hashicorp/kubernetes"
+      version = "~> 3.6"
+    }
+    random = {
+      source  = "hashicorp/random"
+      version = "~> 3.9"
+    }
+    time = {
+      source  = "hashicorp/time"
+      version = "~> 0.14"
+    }
+    tls = {
+      source  = "hashicorp/tls"
+      version = "~> 4.4"
+    }
+  }
 }
 
 data "aws_caller_identity" "current" {}
