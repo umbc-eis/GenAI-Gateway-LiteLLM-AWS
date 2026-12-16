@@ -6,7 +6,7 @@ only thing that changes between upgrades is the target.
 ```bash
 ./upgrade-litellm.sh --check               # resolve the target, report drift, change nothing
 ./upgrade-litellm.sh --to lts              # resolve lts to a version, then upgrade (default)
-./upgrade-litellm.sh --to v1.108.27        # upgrade to an explicit version
+./upgrade-litellm.sh --to v1.108.31        # upgrade to an explicit version
 ```
 
 Always run `--check` first. It is read-only and prints the target, the architecture
@@ -332,6 +332,40 @@ migrations (220 → 222):
   spurious `ExceededBudget` right after a counter reset is fixed (v1.108.24), and
   `/ui` redirects no longer point at the internal hostname (v1.108.24).
 
+Production went v1.108.27 → v1.108.31 (LTS) on 2026-12-16 (task definition `:37`,
+snapshot `litellm-db-pre-v1-108-31-20261216-093433`). No new migrations; the database
+check was clean before and after. After the upgrade, `reasoning_effort: "none"` returned
+200 on all four Opus 5.5 / Fable deployments, `/v1/messages/count_tokens` returned 200,
+and `/customer/list` returned 50 rows. The first attempt stopped at `terraform plan`
+without changing anything, because the local AWS provider (6.16.0) was older than the one
+that last wrote the state. See "Known gaps". The aborted run left an extra snapshot,
+`litellm-db-pre-v1-108-31-20261216-092305`.
+
+Behaviour changes in the v1.108.28–v1.108.31 LTS patches (reviewed on 2026-12-16). No new
+migrations: the arm64 images of v1.108.27 and v1.108.31 both bundle 222.
+
+- **`/customer/list` and `/end_user/list` return 50 rows per page** (v1.108.29, #57511).
+  The response is still a bare JSON array, but it now holds one page (`page`, `page_size`
+  up to 100) and has no next-page marker, so keep requesting pages until one comes back
+  short. The Open WebUI repo's `scripts/backfill-customers.py` reads the list in a single
+  call. On v1.108.29+ it would see only the first 50 of thousands of customer ids and plan
+  everyone else as `create`, so make it paginate before running it again.
+  `provision_user.py` and the budget tool use `/customer/info` and are unaffected. The
+  Usage page now loads customers on demand instead of the whole directory.
+- `orjson` is replaced by `meteorjson` in the `proxy` extra (v1.108.30). This only affects
+  pip installs. The image ships with it, and the middleware does not install `litellm`.
+- Streamed responses now count toward a deployment's `tpm` under
+  `enforce_model_rate_limits` (v1.108.30), so streaming-heavy models can now reach their
+  limits.
+- Fixes that matter here: blocked streamed `/v1/messages` and chat calls now log their
+  tokens instead of a success or a $0 failure (v1.108.28), Bedrock pass-through no longer
+  returns `UnknownOperationException` for invoke, converse, region-path and profile ARN
+  models (v1.108.28), and Bedrock-hosted OpenAI models keep `prompt_cache_breakpoint`
+  markers when `drop_params` is on (v1.108.31).
+
+The LTS pilot page, rechecked on 2026-12-16, still ends the pilot on 2026-12-31 and still
+does not say what follows. Main-stable is on the v1.113 line (v1.113.5).
+
 `scripts/check-db-settings.sh` checks the stored settings for string fallback targets,
 plus a global `drop_params`, failed migrations and invalid indexes, from a one-off task (read-only, prints no
 secrets). Run it before an upgrade. The underlying query:
@@ -346,12 +380,19 @@ where param_name in ('router_settings', 'litellm_settings', 'general_settings');
 - Only the LiteLLM image is handled. The middleware image is unchanged and still
   deploys as `middleware:latest`, which is not pinned.
 - ECS only. The EKS path in the stack is untouched.
-- The migrations path is hardcoded to `python3.13` (still correct on v1.108.27). The
+- The migrations path is hardcoded to `python3.13` (still correct on v1.108.31). The
   script now aborts if either image lists no migrations there, rather than treating
   that as "nothing to apply".
 - The migration task runs the target image's `prisma migrate deploy`. It does not
   recover a database already carrying a *failed* migration — if `--check` or the logs
   show one, resolve it before upgrading.
+- The AWS provider is effectively unpinned (`>= 5.34.0` from modules), and
+  `.terraform.lock.hcl` is gitignored, so each checkout keeps whatever version it first
+  initialized. When state is written from a checkout with a newer provider, older
+  checkouts fail the plan with `Resource instance managed by newer provider version`.
+  Fix it with `terraform init -upgrade` in `litellm-terraform-stack/`. The script's plan
+  guard still refuses anything outside the task definition and service. This upgrade was
+  planned and applied with 6.75.0.
 - `tf-env.sh` duplicates the `TF_VAR_*` exports that `deploy.sh` does inline. Adding a
   stack variable means updating both; `tf-env.sh` fails loudly if the stack grows a
   required variable it does not export.
