@@ -14,7 +14,7 @@ if [ ! -f "config/config.yaml" ]; then
 fi
 
 cd litellm-terraform-stack
-ConfigBucketName=$(terraform output -raw ConfigBucketName)
+ConfigBucketName=$(tofu output -raw ConfigBucketName)
 cd ..
 
 echo "uploading config.yaml to bucket $ConfigBucketName"  # This was missing the closing quote
@@ -26,8 +26,8 @@ echo "Upload complete"
 
 cd litellm-terraform-stack
 if [ "$DEPLOYMENT_PLATFORM" = "ECS" ]; then
-    LITELLM_ECS_CLUSTER=$(terraform output -raw LitellmEcsCluster)
-    LITELLM_ECS_TASK=$(terraform output -raw LitellmEcsTask)
+    LITELLM_ECS_CLUSTER=$(tofu output -raw LitellmEcsCluster)
+    LITELLM_ECS_TASK=$(tofu output -raw LitellmEcsTask)
 
     echo "Rebooting ECS Task $LITELLM_ECS_TASK on ECS cluster $LITELLM_ECS_CLUSTER"
 
@@ -40,8 +40,8 @@ if [ "$DEPLOYMENT_PLATFORM" = "ECS" ]; then
 fi
 
 if [ "$DEPLOYMENT_PLATFORM" = "EKS" ]; then
-    EKS_CLUSTER_NAME=$(terraform output -raw eks_cluster_name)
-    EKS_DEPLOYMENT_NAME=$(terraform output -raw eks_deployment_name)
+    EKS_CLUSTER_NAME=$(tofu output -raw eks_cluster_name)
+    EKS_DEPLOYMENT_NAME=$(tofu output -raw eks_deployment_name)
     echo "Rebooting EKS deployment $EKS_DEPLOYMENT_NAME on EKS cluster $EKS_CLUSTER_NAME"
 
     aws eks update-kubeconfig --region $aws_region --name $EKS_CLUSTER_NAME

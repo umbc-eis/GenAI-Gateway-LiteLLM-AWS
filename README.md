@@ -411,6 +411,9 @@ The guide above covers a fresh install. This deployment also carries state that 
 clone does not reproduce — `.env` is gitignored, and some settings live in the
 database rather than `config/config.yaml`.
 
+- **This fork uses [OpenTofu](https://opentofu.org/) (`tofu` 1.13+), not Terraform.**
+  Where the guide says `terraform`, run `tofu`. Don't mix the two against the same
+  state. Setup and state locking are covered in OPERATIONS.md.
 - **[OPERATIONS.md](OPERATIONS.md)** — settings held outside the repo (including
   `disable_env_credential_login`), production sizing, and cleaning up junk rows in the
   daily spend tables.

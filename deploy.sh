@@ -248,13 +248,13 @@ encrypt = true
 EOF
 echo "Generated backend.hcl configuration"
 
-terraform init -backend-config=backend.hcl
-terraform apply
+tofu init -backend-config=backend.hcl
+tofu apply
 
 if [ $? -eq 0 ]; then
     echo "Log Bucket Deployment successful. Extracting outputs..."
-    LOG_BUCKET_NAME=$(terraform output -raw LogBucketName)
-    LOG_BUCKET_ARN=$(terraform output -raw LogBucketArn)
+    LOG_BUCKET_NAME=$(tofu output -raw LogBucketName)
+    LOG_BUCKET_ARN=$(tofu output -raw LogBucketArn)
 
     CONFIG_PATH="../config/config.yaml"
 
@@ -401,20 +401,20 @@ encrypt = true
 EOF
 echo "Generated backend.hcl configuration"
 
-terraform init -backend-config=backend.hcl
+tofu init -backend-config=backend.hcl
 if [ -z "$EXISTING_VPC_ID" ] && [ "$DEPLOYMENT_PLATFORM" = "EKS" ]; then
     echo "Deploying base of terraform first for case of new vpc and eks"
-    terraform apply -target=module.base
+    tofu apply -target=module.base
 fi
-terraform apply
+tofu apply
 
 if [ $? -eq 0 ]; then
     echo "Deployment successful. Extracting outputs..."
     
     if [ "$DEPLOYMENT_PLATFORM" = "ECS" ]; then
-        LITELLM_ECS_CLUSTER=$(terraform output -raw LitellmEcsCluster)
-        LITELLM_ECS_TASK=$(terraform output -raw LitellmEcsTask)
-        SERVICE_URL=$(terraform output -raw ServiceURL)
+        LITELLM_ECS_CLUSTER=$(tofu output -raw LitellmEcsCluster)
+        LITELLM_ECS_TASK=$(tofu output -raw LitellmEcsTask)
+        SERVICE_URL=$(tofu output -raw ServiceURL)
 
         echo "ServiceURL=$SERVICE_URL" > resources.txt
         aws ecs update-service \
@@ -426,8 +426,8 @@ if [ $? -eq 0 ]; then
     fi
 
     if [ "$DEPLOYMENT_PLATFORM" = "EKS" ]; then
-        EKS_CLUSTER_NAME=$(terraform output -raw eks_cluster_name)
-        EKS_DEPLOYMENT_NAME=$(terraform output -raw eks_deployment_name)
+        EKS_CLUSTER_NAME=$(tofu output -raw eks_cluster_name)
+        EKS_DEPLOYMENT_NAME=$(tofu output -raw eks_deployment_name)
 
         echo "EKS_DEPLOYMENT_NAME: $EKS_DEPLOYMENT_NAME"
         echo "EKS_CLUSTER_NAME: $EKS_CLUSTER_NAME"
@@ -438,10 +438,10 @@ if [ $? -eq 0 ]; then
     # Validate CloudFront if enabled
     if [ "$USE_CLOUDFRONT" = "true" ]; then
         echo "Validating CloudFront deployment..."
-        CF_DIST_ID=$(terraform output -raw cloudfront_distribution_id 2>/dev/null || echo "")
+        CF_DIST_ID=$(tofu output -raw cloudfront_distribution_id 2>/dev/null || echo "")
         if [ -n "$CF_DIST_ID" ]; then
             echo "✓ CloudFront distribution created successfully: $CF_DIST_ID"
-            CF_DOMAIN=$(terraform output -raw cloudfront_domain_name 2>/dev/null || echo "")
+            CF_DOMAIN=$(tofu output -raw cloudfront_domain_name 2>/dev/null || echo "")
             echo "✓ CloudFront domain: $CF_DOMAIN"
             echo "CloudFrontDomain=$CF_DOMAIN" >> resources.txt
             echo "CloudFrontID=$CF_DIST_ID" >> resources.txt

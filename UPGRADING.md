@@ -386,13 +386,13 @@ where param_name in ('router_settings', 'litellm_settings', 'general_settings');
 - The migration task runs the target image's `prisma migrate deploy`. It does not
   recover a database already carrying a *failed* migration — if `--check` or the logs
   show one, resolve it before upgrading.
-- The AWS provider is effectively unpinned (`>= 5.34.0` from modules), and
-  `.terraform.lock.hcl` is gitignored, so each checkout keeps whatever version it first
-  initialized. When state is written from a checkout with a newer provider, older
-  checkouts fail the plan with `Resource instance managed by newer provider version`.
-  Fix it with `terraform init -upgrade` in `litellm-terraform-stack/`. The script's plan
-  guard still refuses anything outside the task definition and service. This upgrade was
-  planned and applied with 6.75.0.
+- *Resolved after the v1.108.31 upgrade:* the AWS provider was effectively unpinned
+  and `.terraform.lock.hcl` was gitignored, so checkouts drifted. A plan from a checkout
+  older than the one that last wrote the state failed with `Resource instance managed by
+  newer provider version`. The repo now runs OpenTofu, commits a lock file for each
+  stack, pins AWS `~> 6.75`, and locks state. See OPERATIONS.md, "Infrastructure
+  tooling: OpenTofu". If the error comes back, run `tofu init -upgrade` and commit the
+  new lock file.
 - `tf-env.sh` duplicates the `TF_VAR_*` exports that `deploy.sh` does inline. Adding a
   stack variable means updating both; `tf-env.sh` fails loudly if the stack grows a
   required variable it does not export.
