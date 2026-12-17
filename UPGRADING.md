@@ -441,7 +441,13 @@ is not what `lts` points at, which is expected.
   too. `scripts/check-db-settings.sh` now prints the names of every stored key; any name
   not among the `ConfigGeneralSettings` fields of the target is ignored after the
   upgrade. The proxy also logs one warning per ignored key at startup; check the first
-  boot.
+  boot. **Checked 2026-12-17: all 12 stored keys are managed in v1.113.6**
+  (`alerting`, `alerting_args`, `database_connection_pool_limit`,
+  `database_connection_timeout`, `disable_env_credential_login`, `email_settings`,
+  `enable_public_model_hub`, `health_check_interval`, `mcp_internal_ip_ranges`,
+  `store_model_in_db`, `ui_access_mode`, `user_header_mappings`), so none stops
+  applying. The same run showed no global `drop_params`, no string fallbacks, no failed
+  migrations and no invalid indexes.
 - **Rust router core** (v1.110, #50178): always on, and a config it declines fails at
   startup. It supports `usage-based-routing-v2`.
 - **Migrations: 222 → 268**, none removed. On pre-existing tables they only add
