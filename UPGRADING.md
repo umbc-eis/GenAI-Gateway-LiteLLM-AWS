@@ -422,15 +422,28 @@ is not what `lts` points at, which is expected.
   `router_settings.optional_pre_call_checks: ["enforce_model_rate_limits"]` (#48873)
   does not apply. Recheck if a deployment gains an `rpm`. The only deployment with a
   `max_tokens` is `Unlimited-OCR-2`.
-- **The Open WebUI provisioning scripts** (in the Open WebUI repo) must send only known
-  fields to `/customer/new` and `/customer/update`, which now answer 422 to unknown ones
-  (v1.111, #50965). `GET /customer/info` now needs a proxy-admin key (v1.112, #52451).
+- **The Open WebUI scripts need no change** (checked 2026-12-17 in
+  `open-webui-aws-ecs`). `/customer/new` and `/customer/update` now answer 422 to
+  unknown fields (v1.111, #50965); `provision_user.py` and
+  `scripts/backfill-customers.py` send only `user_id` and `budget_id`. `GET
+  /customer/info` now requires `proxy_admin` or `proxy_admin_viewer` (v1.112, #52451);
+  `provision_user.py` uses an admin key and `tools/litellm_budget.py` a
+  `proxy_admin_viewer` key, so both still pass.
 - **Redeploy the middleware** (`middleware/docker-build-and-deploy.sh`) with the
   empty-`choices` guard from this branch. Since v1.109 a stream that asks for usage ends
   with a chunk whose `choices` is `[]`, and the middleware indexed `choices[0]` on every
   chunk. The middleware never asks for usage itself, so this is a precaution.
   `upgrade-litellm.sh` does not touch the middleware. The guard is harmless on v1.108,
-  so this can go first.
+  so this can go first. New tasks pull `middleware:latest`, so the upgrade rollout
+  picks up whatever was pushed last.
+
+  **Pin first.** `middleware/requirements.txt` was unpinned, so the first rebuild on
+  2026-12-17 (`sha256:2e9c68b6…`) pulled python-dateutil 4.0, SQLAlchemy 2.1,
+  fastapi 0.168 and openai 3.72 in place of the versions in the running image
+  (`sha256:daaf509e…`, built 2026-09-17). It is now pinned to that image's
+  `pip freeze`: a rebuild installs identical packages and imports cleanly, so the guard
+  is the only change. Push the pinned build over the unpinned one before any task
+  restarts.
 
 **Checked and needing nothing:**
 
