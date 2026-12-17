@@ -20,7 +20,8 @@ Upstream publishes two moving channels on `ghcr.io/berriai/litellm`:
   first planned for one month and extended through 2026-12-31, see
   <https://docs.litellm.ai/docs/enterprise/lts_pilot>). It gets
   backported fixes on `lts/1.108.x` and moves with every LTS patch. **This deployment
-  tracks `lts`.**
+  tracked `lts` through v1.108.31 and is moving to v1.113.6, off LTS** (see "Leaving
+  LTS" below).
 - **`main-stable`**: the regular stable channel. It is no longer guaranteed to match
   `lts`. On 2026-11-09 it pointed at v1.108.0 while `lts` was v1.108.3.
 
@@ -374,6 +375,120 @@ secrets). Run it before an upgrade. The underlying query:
 select param_name, param_value from "LiteLLM_Config"
 where param_name in ('router_settings', 'litellm_settings', 'general_settings');
 ```
+
+### Leaving LTS: v1.108.31 → v1.113.6
+
+**Status: prepared on 2026-12-17, not yet applied.** This is the first upgrade off the
+`lts` line, so it crosses five minor releases (v1.109–v1.113), not a patch. The review
+used the curated notes and the v1.113.6 source, filtered against the 67 stored models.
+Run it as `./upgrade-litellm.sh --to v1.113.6 --yes`. The script warns that the target
+is not what `lts` points at, which is expected.
+
+**Before the upgrade:**
+
+- **Decide `drop_params` for the models that now reject parameters.** We set no global
+  `drop_params`, so each of these returns 400 unless its deployment has `drop_params:
+  true` (Admin UI → model → LiteLLM Params) or the client stops sending the parameter:
+  - Gemini 3.6 Flash, 3.5 Flash-Lite and newer, which here means `gemini-3.6-flash`,
+    `gemini-3.7-flash`, `gemini-3.5-flash-lite` and the four `gemini-4-*` models,
+    reject `temperature`, `top_p` and `top_k` (v1.109, #47645). Open WebUI sends
+    `temperature` whenever a user or a model preset sets it.
+  - `/v1/messages` (Claude Code) routed to OpenAI models through the Responses API
+    rejects `container`, `top_k` and `inference_geo` (v1.113, #54173).
+  - Bedrock models given a `service_tier` they can't serve (v1.111).
+  - Chat or Messages requests that send `previous_response_id` (v1.112, #53038).
+
+  See "drop_params" below for why this repo sets it per model rather than globally.
+- **Check whether any deployment sets `rpm`.** `enable_pre_call_checks` no longer
+  stops picking a deployment at its `rpm` (v1.109, #48873). It is now only a routing
+  weight unless `router_settings.optional_pre_call_checks: ["enforce_model_rate_limits"]`
+  is set. The admin API hides `litellm_params`, so check in the Admin UI.
+- **The Open WebUI provisioning scripts** (in the Open WebUI repo) must send only known
+  fields to `/customer/new` and `/customer/update`, which now answer 422 to unknown ones
+  (v1.111, #50965). `GET /customer/info` now needs a proxy-admin key (v1.112, #52451).
+- **Redeploy the middleware** (`middleware/docker-build-and-deploy.sh`) with the
+  empty-`choices` guard from this branch. Since v1.109 a stream that asks for usage ends
+  with a chunk whose `choices` is `[]`, and the middleware indexed `choices[0]` on every
+  chunk. The middleware never asks for usage itself, so this is a precaution.
+  `upgrade-litellm.sh` does not touch the middleware. The guard is harmless on v1.108,
+  so this can go first.
+
+**Checked and needing nothing:**
+
+- **Stored `general_settings`** (v1.110, #48967): stored keys no settings API manages
+  stop applying. Both of ours, `user_header_mappings` and
+  `disable_env_credential_login`, are `ConfigGeneralSettings` fields, so they keep
+  applying. The proxy logs one warning per ignored key at startup; check the first boot.
+- **Rust router core** (v1.110, #50178): always on, and a config it declines fails at
+  startup. It supports `usage-based-routing-v2`.
+- **Migrations: 222 → 268**, none removed. On pre-existing tables they only add
+  columns (`ADD COLUMN IF NOT EXISTS`, nullable or with a default), including one on
+  `LiteLLM_EndUserTable` (`spend_reset_window`). The customer-hierarchy renames and drops
+  touch only tables those same migrations create. Two build indexes `CONCURRENTLY`.
+  Upstream moved the source to `litellm/proxy-extras/`, but the image still installs into
+  `python3.13/site-packages`, so `MIG_DIR` and `MIG_CMD` hold. `--check` proves it.
+- **Non-root image** (v1.111, UID 65532): config loads from S3 into memory, and the ECS
+  task sets no user.
+- Not used here: the disk cache, MCP, guardrails, the `/watsonx`, `/langfuse` and
+  `/typesafe` pass-through routes, FOCUS exports, client `vertex_location`.
+
+**After the upgrade, also watch:**
+
+- **Bedrock throttling.** Claude requests with no `max_tokens` now ask for the model's
+  `max_output_tokens` (64k–128k on ours) instead of 4096 (v1.109). Bedrock quota
+  reserves `max_tokens` up front. `DEFAULT_ANTHROPIC_CHAT_MAX_TOKENS` only covers models
+  missing from the cost map, so it does not help here. If throttling rises, set a
+  per-deployment `max_tokens`.
+- **SSO sign-in** now links to an unlinked user only on an exact, verified email match
+  (v1.111). `LITELLM_EMAIL_FALLBACK_LINKS_ANY_USER=true` restores the old behaviour.
+- **Errors change class:** 401 and 404 become `AuthenticationError` and
+  `NotFoundError`, and 403 becomes `PermissionDeniedError`. A stalled stream returns 408
+  instead of 500.
+- **Rollback is one-way in practice.** From v1.110, spend is charged through the
+  `LiteLLM_SpendLogDelivery` queue. An older image ignores rows still pending there, so a
+  rollback can lose their spend. Restore the snapshot rather than just swapping the image.
+
+**Customer Management (v1.111+) is not a replacement for the Open WebUI budgets.** It
+is a separate org → team → member hierarchy, identified by
+`x-litellm-customer-org-alias` and member headers or JWT claims. It auto-registers
+first-time members on the org's default budget, which is the gap the explicit
+`budget_id` linking above works around. But without an Enterprise license it is capped
+at 5 orgs, 5 teams per org and 5 members per team (#51687). Past the cap, requests still
+work but new members are not tracked, so no budget applies. The existing end-user
+customers keep working unchanged.
+
+Fixes this brings that matter here:
+
+- Redis connection count no longer climbs every 10 minutes (v1.113, #34871).
+- About 40 KiB less worker memory growth per request (v1.110).
+- Requests on pooled keep-alive connections no longer get dropped when workers recycle
+  (v1.113, #53882).
+- SSO no longer redirects to `http://` behind TLS (#52213), so `PROXY_BASE_URL` in
+  `config.yaml` may no longer be needed. Leave it until that is verified.
+
+#### drop_params
+
+`drop_params` drops only what LiteLLM *knows* a model does not support. It does not
+drop everything. For each request LiteLLM takes the OpenAI-standard parameters the
+caller set and compares them with that provider's supported list for that model
+(`get_supported_openai_params`). With `drop_params` off, any parameter missing from the
+list fails with "does not support parameters: [...]". With it on, those parameters are
+removed silently and the request goes ahead. Supported parameters are never dropped.
+`user`, `stream`, `stream_options` and `max_retries` are never checked. Provider-specific
+parameters LiteLLM doesn't treat as OpenAI-standard pass through either way.
+`additional_drop_params: [...]` drops named parameters even when they are supported.
+
+It can be set at three levels, and any one set to true wins: `litellm_settings.drop_params`
+(global), a deployment's `litellm_params.drop_params`, or the request body. A global
+`true` cannot be turned off for one model.
+
+This repo sets it per model, not globally, because dropping changes behaviour without
+saying so. For example, since v1.108.24 `reasoning_effort: "none"` on Opus 5.5 and Fable
+returns 400 without `drop_params`. With it, the parameter is dropped and the model
+thinks at its default level, which is billed. Globally, every such mismatch on every
+model becomes a quiet 200. Per model, it is a decision made for a known model. The
+v1.109 change that makes Claude Code and Codex honour `drop_params: false` applies only
+when it is set to false explicitly. This repo leaves it unset.
 
 ## Known gaps
 
