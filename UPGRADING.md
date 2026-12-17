@@ -408,6 +408,15 @@ is not what `lts` points at, which is expected.
   27 chat calls to `gemini-4-hydrogen` and 3 Claude Code `/v1/messages` calls to
   `gemini-3.6-flash`. No `/v1/messages` call went to an OpenAI or Azure model.
   Request bodies are not stored, so whether those calls sent `temperature` is unknown.
+
+  **Done on 2026-12-17, before the upgrade:** `drop_params: true` was set on 31 more
+  deployments: the seven Gemini models above, every remaining Claude model (10) and
+  every GPT model on any host (14: OpenAI, Azure and Bedrock-hosted). 37 of 67 now have
+  it. Only `drop_params` changed; a re-read of all 67 matched the earlier snapshot
+  otherwise. Left without it: embedding, rerank and OCR models, Nova, Llama, Kimi, GLM,
+  Grok 4.7, DeepSeek, Qwen, `ergo-1.0`, `hemmingway-1.5`, and the Gemini 2.5/3.x models
+  that still accept sampling parameters. **Any new Claude, GPT or Gemini 3.6+
+  deployment should get `drop_params: true` when it is added.**
 - **`rpm` is not set on any deployment** (checked 2026-12-17), so the v1.109 change
   that makes `rpm` only a routing weight without
   `router_settings.optional_pre_call_checks: ["enforce_model_rate_limits"]` (#48873)
@@ -496,11 +505,17 @@ It can be set at three levels, and any one set to true wins: `litellm_settings.d
 (global), a deployment's `litellm_params.drop_params`, or the request body. A global
 `true` cannot be turned off for one model.
 
-This repo sets it per model, not globally, because dropping changes behaviour without
-saying so. For example, since v1.108.24 `reasoning_effort: "none"` on Opus 5.5 and Fable
-returns 400 without `drop_params`. With it, the parameter is dropped and the model
-thinks at its default level, which is billed. Globally, every such mismatch on every
-model becomes a quiet 200. Per model, it is a decision made for a known model. The
+This repo sets it per model, not globally, because a global `true` cannot be turned
+off for one model. Since 2026-12-17 the policy is broad but per model: on for every
+Claude, GPT and newer Gemini deployment, which are the families whose parameter support
+keeps changing upstream and which Claude Code and Codex send provider-specific settings
+to. Off for the rest, so a mismatch there still fails loudly.
+
+The cost is that dropping changes behaviour without saying so. For example, since
+v1.108.24 `reasoning_effort: "none"` on Opus 5.5 and Fable returns 400 without
+`drop_params`. With it, the parameter is dropped and the model thinks at its default
+level, which is billed. When a user reports that a setting such as `temperature` has
+no effect on one of these models, check whether LiteLLM is dropping it. The
 v1.109 change that makes Claude Code and Codex honour `drop_params: false` applies only
 when it is set to false explicitly. This repo leaves it unset.
 
