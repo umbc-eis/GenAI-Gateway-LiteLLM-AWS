@@ -399,10 +399,20 @@ is not what `lts` points at, which is expected.
   - Chat or Messages requests that send `previous_response_id` (v1.112, #53038).
 
   See "drop_params" below for why this repo sets it per model rather than globally.
-- **Check whether any deployment sets `rpm`.** `enable_pre_call_checks` no longer
-  stops picking a deployment at its `rpm` (v1.109, #48873). It is now only a routing
-  weight unless `router_settings.optional_pre_call_checks: ["enforce_model_rate_limits"]`
-  is set. The admin API hides `litellm_params`, so check in the Admin UI.
+
+  State on 2026-12-17, from `/model/info` with an admin key, which shows
+  `litellm_params` (the read-only MCP and `/v2/model/info` do not): `drop_params` is on
+  for `claude-opus-5-5`, `claude-fable-5`, `claude-fable-5-1`, `claude-fable-5-2`,
+  `Claude Sonnet 4.6` and `xai.grok-4.3`, and off for all seven Gemini models above.
+  Over 26 hours of spend logs (10,000 requests), the Gemini models above saw 30 calls:
+  27 chat calls to `gemini-4-hydrogen` and 3 Claude Code `/v1/messages` calls to
+  `gemini-3.6-flash`. No `/v1/messages` call went to an OpenAI or Azure model.
+  Request bodies are not stored, so whether those calls sent `temperature` is unknown.
+- **`rpm` is not set on any deployment** (checked 2026-12-17), so the v1.109 change
+  that makes `rpm` only a routing weight without
+  `router_settings.optional_pre_call_checks: ["enforce_model_rate_limits"]` (#48873)
+  does not apply. Recheck if a deployment gains an `rpm`. The only deployment with a
+  `max_tokens` is `Unlimited-OCR-2`.
 - **The Open WebUI provisioning scripts** (in the Open WebUI repo) must send only known
   fields to `/customer/new` and `/customer/update`, which now answer 422 to unknown ones
   (v1.111, #50965). `GET /customer/info` now needs a proxy-admin key (v1.112, #52451).
@@ -418,7 +428,11 @@ is not what `lts` points at, which is expected.
 - **Stored `general_settings`** (v1.110, #48967): stored keys no settings API manages
   stop applying. Both of ours, `user_header_mappings` and
   `disable_env_credential_login`, are `ConfigGeneralSettings` fields, so they keep
-  applying. The proxy logs one warning per ignored key at startup; check the first boot.
+  applying. `mcp_internal_ip_ranges` and `store_model_in_db`, also stored, are managed
+  too. `scripts/check-db-settings.sh` now prints the names of every stored key; any name
+  not among the `ConfigGeneralSettings` fields of the target is ignored after the
+  upgrade. The proxy also logs one warning per ignored key at startup; check the first
+  boot.
 - **Rust router core** (v1.110, #50178): always on, and a config it declines fails at
   startup. It supports `usage-based-routing-v2`.
 - **Migrations: 222 → 268**, none removed. On pre-existing tables they only add

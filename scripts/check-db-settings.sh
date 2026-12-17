@@ -74,6 +74,10 @@ async def main():
             print("CHECK", r["param_name"], "enforce_fallback_model_access =", v["enforce_fallback_model_access"])
         if "drop_params" in v:
             print("CHECK", r["param_name"], "drop_params =", v["drop_params"])
+        if r["param_name"] == "general_settings":
+            # Names only. From v1.110 a stored key that no settings API manages stops
+            # applying (PR 48967), so compare these with the managed set of the target.
+            print("CHECK general_settings keys:", json.dumps(sorted(v)))
         if r["param_name"] == "litellm_settings" and isinstance(v.get("cache_params"), dict):
             print("CHECK cache_params.max_messages =", v["cache_params"].get("max_messages", "<unset>"))
     lset = next((r["param_value"] for r in rows if r["param_name"] == "litellm_settings"), None)
