@@ -6,7 +6,7 @@ only thing that changes between upgrades is the target.
 ```bash
 ./upgrade-litellm.sh --check               # resolve the target, report drift, change nothing
 ./upgrade-litellm.sh --to lts              # resolve lts to a version, then upgrade (default)
-./upgrade-litellm.sh --to v1.108.31        # upgrade to an explicit version
+./upgrade-litellm.sh --to v1.113.6         # upgrade to an explicit version
 ```
 
 Always run `--check` first. It is read-only and prints the target, the architecture
@@ -20,8 +20,8 @@ Upstream publishes two moving channels on `ghcr.io/berriai/litellm`:
   first planned for one month and extended through 2026-12-31, see
   <https://docs.litellm.ai/docs/enterprise/lts_pilot>). It gets
   backported fixes on `lts/1.108.x` and moves with every LTS patch. **This deployment
-  tracked `lts` through v1.108.31 and is moving to v1.113.6, off LTS** (see "Leaving
-  LTS" below).
+  tracked `lts` through v1.108.31 and moved to v1.113.6, off LTS, on 2026-12-18** (see
+  "Leaving LTS" below).
 - **`main-stable`**: the regular stable channel. It is no longer guaranteed to match
   `lts`. On 2026-11-09 it pointed at v1.108.0 while `lts` was v1.108.3.
 
@@ -378,7 +378,36 @@ where param_name in ('router_settings', 'litellm_settings', 'general_settings');
 
 ### Leaving LTS: v1.108.31 → v1.113.6
 
-**Status: prepared on 2026-12-17, not yet applied.** This is the first upgrade off the
+Production went v1.108.31 → v1.113.6 on 2026-12-18 (task definition `:38`, snapshot
+`litellm-db-pre-v1-113-6-20261218-095512`). The 47 migrations were applied from the single
+migration task and the rollout finished at 10:02 ET. The first attempt stopped before
+any migration ran: on AWS CLI 2.44 the script's `list-task-definitions --max-items 1`
+lookup returned the ARN plus a `None` line, so `run-task` failed with `Invalid revision
+number`. The script now takes the ARN from `register-task-definition` itself. That
+attempt left an extra snapshot, `litellm-db-pre-v1-113-6-20261218-094625`, and the
+unused `litellm-migrate-admin:19` (plus an older `:17`) registered.
+
+Checked after the upgrade: 3/3 tasks on `:38`, both target groups healthy, no
+ignored-`general_settings` warnings and no migration or schema errors in the boot logs,
+and `drop_params` still set on all 37 deployments. Chat completions returned 200 on
+`claude-sonnet-5-5`, `gpt-5.5`, `gpt-6.2-sol` and `gemini-4-neon`, and on `gemini-4-argon`
+and `gemini-3.7-flash` with `temperature` set. `reasoning_effort: "none"` returned 200 on
+`claude-opus-5-5`, `claude-fable-5` and `claude-fable-5-1`. Streaming worked through the
+gateway and through the middleware (`converse-stream`), `/v1/messages/count_tokens`
+returned 200, and `/customer/list` returned 50 rows. Spend logs kept arriving after the
+rollout, and active customers' spend rose within seconds of their requests, so the
+`LiteLLM_SpendLogDelivery` path works. Free storage stayed at 79.8 GiB. Database
+connections peaked at 94 while old and new tasks overlapped, then returned to about 50.
+
+**`claude-fable-5-2` returns 403 from Bedrock. The upgrade did not cause this.** AWS
+Marketplace refuses the call because the task role lacks `aws-marketplace:Subscribe`,
+and `aws bedrock get-foundation-model-availability --model-id anthropic.claude-fable-5-2`
+shows `agreementAvailability: NOT_AVAILABLE` (Fable 5.1 shows `AVAILABLE`). It answered
+200 on 2026-12-16, so the account's agreement for it has lapsed or changed. Fix it by
+accepting the model's agreement in the Bedrock console (model access) with an admin
+role, then re-test `reasoning_effort: "none"` on it.
+
+**Prepared on 2026-12-17.** This is the first upgrade off the
 `lts` line, so it crosses five minor releases (v1.109–v1.113), not a patch. The review
 used the curated notes and the v1.113.6 source, filtered against the 67 stored models.
 Run it as `./upgrade-litellm.sh --to v1.113.6 --yes`. The script warns that the target
@@ -463,7 +492,10 @@ is not what `lts` points at, which is expected.
   migrations and no invalid indexes.
 - **Rust router core** (v1.110, #50178): always on, and a config it declines fails at
   startup. It supports `usage-based-routing-v2`.
-- **Migrations: 222 → 268**, none removed. On pre-existing tables they only add
+- **Migrations: 222 → 269**, none removed. (The first review counted 268; ghcr rebuilt
+  the `v1.113.6` tag on 2026-12-17 03:43 UTC, digest `sha256:db53654f…`, proxy-extras
+  0.4.123.post2, and `--check` on 2026-12-18 found 47 new. Re-reviewed that day: the
+  result below still holds.) On pre-existing tables they only add
   columns (`ADD COLUMN IF NOT EXISTS`, nullable or with a default), including one on
   `LiteLLM_EndUserTable` (`spend_reset_window`). The customer-hierarchy renames and drops
   touch only tables those same migrations create. Two build indexes `CONCURRENTLY`.
@@ -543,7 +575,7 @@ when it is set to false explicitly. This repo leaves it unset.
 - Only the LiteLLM image is handled. The middleware image is unchanged and still
   deploys as `middleware:latest`, which is not pinned.
 - ECS only. The EKS path in the stack is untouched.
-- The migrations path is hardcoded to `python3.13` (still correct on v1.108.31). The
+- The migrations path is hardcoded to `python3.13` (still correct on v1.113.6). The
   script now aborts if either image lists no migrations there, rather than treating
   that as "nothing to apply".
 - The migration task runs the target image's `prisma migrate deploy`. It does not

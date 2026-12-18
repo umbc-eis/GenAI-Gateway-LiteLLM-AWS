@@ -9,7 +9,10 @@ This file covers where things stand, what to do next and how to work in this rep
 
 ## Where things stand
 
-**Production is still on v1.108.31 (task definition `:37`).** Everything below is prep.
+**Update 2026-12-18: production is on v1.113.6 (task definition `:38`).** Next steps 1–4
+are done; see UPGRADING.md, "Leaving LTS", for the result. What is left: accept the
+Bedrock agreement for `claude-fable-5-2` (403 since before the upgrade), the follow-ups
+below, and the PR. The rest of this file is the prep as written on 2026-12-17.
 
 Already changed in production (before the upgrade, safe on v1.108.31):
 
@@ -32,7 +35,7 @@ Checked and clear (details in UPGRADING.md):
 - No deployment sets `rpm` or `tpm`.
 - `usage-based-routing-v2` is supported by the Rust router, which is mandatory from
   v1.110.
-- Migrations 222 → 268. On existing tables they only add columns.
+- Migrations 222 → 269 (the tag was rebuilt; re-reviewed 2026-12-18). On existing tables they only add columns.
 - The Open WebUI repo's scripts need no change.
 - The database check (`scripts/check-db-settings.sh`) was clean.
 
@@ -49,7 +52,7 @@ Commits on the branch (not merged):
 ## Next steps
 
 1. `./upgrade-litellm.sh --check` (read-only). Expect:
-   - 222 → 268 migrations (46 new, none removed);
+   - 222 → 269 migrations (47 new, none removed);
    - a warning that v1.113.6 is not what `lts` points at, which is expected;
    - the migrations path check passing (python3.13).
 
@@ -79,7 +82,7 @@ Commits on the branch (not merged):
 
 **Rollback:** restore the pre-upgrade database snapshot that the script takes. Don't
 just swap the image back. From v1.110, spend goes through the
-`LiteLLM_SpendLogDelivery` queue, which v1.108 ignores. The 46 migrations are additive,
+`LiteLLM_SpendLogDelivery` queue, which v1.108 ignores. The 47 migrations are additive,
 but treat the move as one-way.
 
 ## Follow-ups (separate PRs, after the upgrade)
@@ -110,7 +113,7 @@ but treat the move as one-way.
   - the LTS pilot ends 2026-12-31, so staying on `lts` may not be possible anyway.
 - **Against:**
   - five minor releases at once (v1.109 to v1.113);
-  - 46 migrations, which makes a rollback a snapshot restore;
+  - 47 migrations, which makes a rollback a snapshot restore;
   - faster upstream change from here on, with no backport line;
   - behaviour changes such as larger default Claude `max_tokens` and stricter parameter
     checks.
