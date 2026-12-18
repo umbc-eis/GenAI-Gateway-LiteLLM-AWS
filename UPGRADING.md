@@ -6,7 +6,7 @@ only thing that changes between upgrades is the target.
 ```bash
 ./upgrade-litellm.sh --check               # resolve the target, report drift, change nothing
 ./upgrade-litellm.sh --to lts              # resolve lts to a version, then upgrade (default)
-./upgrade-litellm.sh --to v1.113.6         # upgrade to an explicit version
+./upgrade-litellm.sh --to v1.113.7         # upgrade to an explicit version
 ```
 
 Always run `--check` first. It is read-only and prints the target, the architecture
@@ -20,7 +20,8 @@ Upstream publishes two moving channels on `ghcr.io/berriai/litellm`:
   first planned for one month and extended through 2026-12-31, see
   <https://docs.litellm.ai/docs/enterprise/lts_pilot>). It gets
   backported fixes on `lts/1.108.x` and moves with every LTS patch. **This deployment
-  tracked `lts` through v1.108.31 and moved to v1.113.6, off LTS, on 2026-12-18** (see
+  tracked `lts` through v1.108.31, moved to v1.113.6, off LTS, on 2026-12-18, and is on
+  v1.113.7** (see
   "Leaving LTS" below).
 - **`main-stable`**: the regular stable channel. It is no longer guaranteed to match
   `lts`. On 2026-11-09 it pointed at v1.108.0 while `lts` was v1.108.3.
@@ -571,6 +572,40 @@ no effect on one of these models, check whether LiteLLM is dropping it. The
 v1.109 change that makes Claude Code and Codex honour `drop_params: false` applies only
 when it is set to false explicitly. This repo leaves it unset.
 
+### v1.113.6 → v1.113.7 (security patch)
+
+Production went v1.113.6 → v1.113.7 on 2026-12-18 (task definition `:39`, snapshot
+`litellm-db-pre-v1-113-7-20261218-160821`). This is a patch on the 1.113 stable line with
+**no migrations** (269 → 269), so rolling back only means pointing the service at `:38`.
+
+**Why:** key settings did not apply to a request whose `Content-Type` did not match its
+body. A JSON body labeled `multipart/form-data`, for example, skipped the key's allowed
+models and other key settings (#59549). Now such a request goes through the key's checks,
+and a body that doesn't parse as its label returns 400. The patch also stops dropping
+spend-log rows that have a wrongly typed field, and accepts JSON sent as UTF-16.
+
+**Action items in the release notes, checked against this deployment on 2026-12-18:**
+
+- **MCP OAuth** (internal hosts need `user_url_allowed_hosts`, no redirects, OpenAPI
+  tools reach internal hosts only when allowed, and the `user_url_validation: false`
+  escape hatch): no MCP servers are configured, so none applies. The two sets of notes
+  disagree on where `user_url_validation` goes: the docs page says `general_settings`,
+  the GitHub release says `litellm_settings`. Check which is right before relying on it.
+- **Custom code guardrails** (plain values, no `user_api_key_auth`, no guardrail cost on
+  failed requests): no guardrails are configured.
+- **`Content-Type` must match the body:** the middleware sends `application/json` with
+  JSON, and so do Open WebUI and the OpenAI and Anthropic SDKs. A mislabeled request now
+  gets 400, 401 or 403.
+
+**Checked after the upgrade:** 3/3 tasks on `:39` and both target groups healthy, 67
+models with `drop_params` on 37. Chat completions returned 200 on `claude-sonnet-5-5`,
+`gpt-5.5`, `gpt-6.2-sol`, `gemini-4-neon` and `gemini-4-argon` (with `temperature`), and
+`reasoning_effort: "none"` returned 200 on `claude-opus-5-5`, `claude-fable-5` and
+`claude-fable-5-1` (`claude-fable-5-2` still returns 403, see above). Streaming worked
+through the gateway and the middleware, `/v1/messages/count_tokens` returned 200 and
+`/customer/list` returned 50 rows. A JSON body labeled `multipart/form-data` returned
+400. No errors in the logs apart from those test requests.
+
 ## Checking the live gateway
 
 - **Admin API:** export an admin key as `LITELLM_ADMIN_KEY` in the shell. Don't paste it
@@ -608,7 +643,7 @@ when it is set to false explicitly. This repo leaves it unset.
 - Only the LiteLLM image is handled. The middleware image is unchanged and still
   deploys as `middleware:latest`, which is not pinned.
 - ECS only. The EKS path in the stack is untouched.
-- The migrations path is hardcoded to `python3.13` (still correct on v1.113.6). The
+- The migrations path is hardcoded to `python3.13` (still correct on v1.113.7). The
   script now aborts if either image lists no migrations there, rather than treating
   that as "nothing to apply".
 - The migration task runs the target image's `prisma migrate deploy`. It does not
