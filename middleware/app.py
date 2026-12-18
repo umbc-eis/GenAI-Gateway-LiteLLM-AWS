@@ -369,6 +369,9 @@ async def convert_openai_to_bedrock(openai_response: Dict[str, Any]) -> Dict[str
 
 async def openai_stream_to_bedrock_chunks(openai_stream):
     async for chunk in openai_stream:
+        # Since LiteLLM v1.109 the final usage chunk carries an empty choices list.
+        if not chunk.choices:
+            continue
         delta = chunk.choices[0].delta
         finish_reason = chunk.choices[0].finish_reason
 
@@ -615,6 +618,9 @@ async def process_streaming_chat_request(
         message_started = False
         content_block_index = 0
         async for chunk in stream:
+            # Since LiteLLM v1.109 the final usage chunk carries an empty choices list.
+            if not chunk.choices:
+                continue
             delta = chunk.choices[0].delta
             finish_reason = chunk.choices[0].finish_reason
 

@@ -6,7 +6,7 @@ only thing that changes between upgrades is the target.
 ```bash
 ./upgrade-litellm.sh --check               # resolve the target, report drift, change nothing
 ./upgrade-litellm.sh --to lts              # resolve lts to a version, then upgrade (default)
-./upgrade-litellm.sh --to v1.108.31        # upgrade to an explicit version
+./upgrade-litellm.sh --to v1.113.6         # upgrade to an explicit version
 ```
 
 Always run `--check` first. It is read-only and prints the target, the architecture
@@ -20,7 +20,8 @@ Upstream publishes two moving channels on `ghcr.io/berriai/litellm`:
   first planned for one month and extended through 2026-12-31, see
   <https://docs.litellm.ai/docs/enterprise/lts_pilot>). It gets
   backported fixes on `lts/1.108.x` and moves with every LTS patch. **This deployment
-  tracks `lts`.**
+  tracked `lts` through v1.108.31 and moved to v1.113.6, off LTS, on 2026-12-18** (see
+  "Leaving LTS" below).
 - **`main-stable`**: the regular stable channel. It is no longer guaranteed to match
   `lts`. On 2026-11-09 it pointed at v1.108.0 while `lts` was v1.108.3.
 
@@ -375,12 +376,239 @@ select param_name, param_value from "LiteLLM_Config"
 where param_name in ('router_settings', 'litellm_settings', 'general_settings');
 ```
 
+### Leaving LTS: v1.108.31 → v1.113.6
+
+Production went v1.108.31 → v1.113.6 on 2026-12-18 (task definition `:38`, snapshot
+`litellm-db-pre-v1-113-6-20261218-095512`). The 47 migrations were applied from the single
+migration task and the rollout finished at 10:02 ET. The first attempt stopped before
+any migration ran: on AWS CLI 2.44 the script's `list-task-definitions --max-items 1`
+lookup returned the ARN plus a `None` line, so `run-task` failed with `Invalid revision
+number`. The script now takes the ARN from `register-task-definition` itself. That
+attempt left an extra snapshot, `litellm-db-pre-v1-113-6-20261218-094625`, and the
+unused `litellm-migrate-admin:19` (plus an older `:17`) registered.
+
+Checked after the upgrade: 3/3 tasks on `:38`, both target groups healthy, no
+ignored-`general_settings` warnings and no migration or schema errors in the boot logs,
+and `drop_params` still set on all 37 deployments. Chat completions returned 200 on
+`claude-sonnet-5-5`, `gpt-5.5`, `gpt-6.2-sol` and `gemini-4-neon`, and on `gemini-4-argon`
+and `gemini-3.7-flash` with `temperature` set. `reasoning_effort: "none"` returned 200 on
+`claude-opus-5-5`, `claude-fable-5` and `claude-fable-5-1`. Streaming worked through the
+gateway and through the middleware (`converse-stream`), `/v1/messages/count_tokens`
+returned 200, and `/customer/list` returned 50 rows. Spend logs kept arriving after the
+rollout, and active customers' spend rose within seconds of their requests, so the
+`LiteLLM_SpendLogDelivery` path works. Free storage stayed at 79.8 GiB. Database
+connections peaked at 94 while old and new tasks overlapped, then returned to about 50. `scripts/check-db-settings.sh` was clean afterwards: no invalid
+indexes, no unresolved failed migrations, and the same 12 stored `general_settings` keys.
+
+**`claude-fable-5-2` returns 403 from Bedrock. The upgrade did not cause this.** AWS
+Marketplace refuses the call because the task role lacks `aws-marketplace:Subscribe`,
+and `aws bedrock get-foundation-model-availability --model-id anthropic.claude-fable-5-2`
+shows `agreementAvailability: NOT_AVAILABLE` (Fable 5.1 shows `AVAILABLE`). It answered
+200 on 2026-12-16, so the account's agreement for it has lapsed or changed. Fix it by
+accepting the model's agreement in the Bedrock console (model access) with an admin
+role, then re-test `reasoning_effort: "none"` on it.
+
+**Prepared on 2026-12-17.** This is the first upgrade off the
+`lts` line, so it crosses five minor releases (v1.109–v1.113), not a patch. The review
+used the curated notes and the v1.113.6 source, filtered against the 67 stored models.
+Run it as `./upgrade-litellm.sh --to v1.113.6 --yes`. The script warns that the target
+is not what `lts` points at, which is expected.
+
+**Before the upgrade:**
+
+- **Decide `drop_params` for the models that now reject parameters.** We set no global
+  `drop_params`, so each of these returns 400 unless its deployment has `drop_params:
+  true` (Admin UI → model → LiteLLM Params) or the client stops sending the parameter:
+  - Gemini 3.6 Flash, 3.5 Flash-Lite and newer, which here means `gemini-3.6-flash`,
+    `gemini-3.7-flash`, `gemini-3.5-flash-lite` and the four `gemini-4-*` models,
+    reject `temperature`, `top_p` and `top_k` (v1.109, #47645). Open WebUI sends
+    `temperature` whenever a user or a model preset sets it.
+  - `/v1/messages` (Claude Code) routed to OpenAI models through the Responses API
+    rejects `container`, `top_k` and `inference_geo` (v1.113, #54173).
+  - Bedrock models given a `service_tier` they can't serve (v1.111).
+  - Chat or Messages requests that send `previous_response_id` (v1.112, #53038).
+
+  See "drop_params" below for why this repo sets it per model rather than globally.
+
+  State on 2026-12-17, from `/model/info` with an admin key, which shows
+  `litellm_params` (the read-only MCP and `/v2/model/info` do not): `drop_params` is on
+  for `claude-opus-5-5`, `claude-fable-5`, `claude-fable-5-1`, `claude-fable-5-2`,
+  `Claude Sonnet 4.6` and `xai.grok-4.3`, and off for all seven Gemini models above.
+  Over 26 hours of spend logs (10,000 requests), the Gemini models above saw 30 calls:
+  27 chat calls to `gemini-4-hydrogen` and 3 Claude Code `/v1/messages` calls to
+  `gemini-3.6-flash`. No `/v1/messages` call went to an OpenAI or Azure model.
+  Request bodies are not stored, so whether those calls sent `temperature` is unknown.
+
+  **Done on 2026-12-17, before the upgrade:** `drop_params: true` was set on 31 more
+  deployments: the seven Gemini models above, every remaining Claude model (10) and
+  every GPT model on any host (14: OpenAI, Azure and Bedrock-hosted). 37 of 67 now have
+  it. Only `drop_params` changed; a re-read of all 67 matched the earlier snapshot
+  otherwise. Left without it: embedding, rerank and OCR models, Nova, Llama, Kimi, GLM,
+  Grok 4.7, DeepSeek, Qwen, `ergo-1.0`, `hemmingway-1.5`, and the Gemini 2.5/3.x models
+  that still accept sampling parameters. **Any new Claude, GPT or Gemini 3.6+
+  deployment should get `drop_params: true` when it is added.**
+- **`rpm` is not set on any deployment** (checked 2026-12-17), so the v1.109 change
+  that makes `rpm` only a routing weight without
+  `router_settings.optional_pre_call_checks: ["enforce_model_rate_limits"]` (#48873)
+  does not apply. Recheck if a deployment gains an `rpm`. The only deployment with a
+  `max_tokens` is `Unlimited-OCR-2`.
+- **The Open WebUI scripts need no change** (checked 2026-12-17 in
+  `open-webui-aws-ecs`). `/customer/new` and `/customer/update` now answer 422 to
+  unknown fields (v1.111, #50965); `provision_user.py` and
+  `scripts/backfill-customers.py` send only `user_id` and `budget_id`. `GET
+  /customer/info` now requires `proxy_admin` or `proxy_admin_viewer` (v1.112, #52451);
+  `provision_user.py` uses an admin key and `tools/litellm_budget.py` a
+  `proxy_admin_viewer` key, so both still pass.
+- **Redeploy the middleware** (`middleware/docker-build-and-deploy.sh`) with the
+  empty-`choices` guard from this branch. Since v1.109 a stream that asks for usage ends
+  with a chunk whose `choices` is `[]`, and the middleware indexed `choices[0]` on every
+  chunk. The middleware never asks for usage itself, so this is a precaution.
+  `upgrade-litellm.sh` does not touch the middleware. The guard is harmless on v1.108,
+  so this can go first. New tasks pull `middleware:latest`, so the upgrade rollout
+  picks up whatever was pushed last.
+
+  **Pin first.** `middleware/requirements.txt` was unpinned, so the first rebuild on
+  2026-12-17 (`sha256:2e9c68b6…`) pulled python-dateutil 4.0, SQLAlchemy 2.1,
+  fastapi 0.168 and openai 3.72 in place of the versions in the running image
+  (`sha256:daaf509e…`, built 2026-09-17). It is now pinned to that image's
+  `pip freeze`: a rebuild installs identical packages and imports cleanly, so the guard
+  is the only change. Push the pinned build over the unpinned one before any task
+  restarts.
+
+**Checked and needing nothing:**
+
+- **Stored `general_settings`** (v1.110, #48967): stored keys no settings API manages
+  stop applying. Both of ours, `user_header_mappings` and
+  `disable_env_credential_login`, are `ConfigGeneralSettings` fields, so they keep
+  applying. `mcp_internal_ip_ranges` and `store_model_in_db`, also stored, are managed
+  too. `scripts/check-db-settings.sh` now prints the names of every stored key; any name
+  not among the `ConfigGeneralSettings` fields of the target is ignored after the
+  upgrade. The proxy also logs one warning per ignored key at startup; check the first
+  boot. **Checked 2026-12-17: all 12 stored keys are managed in v1.113.6**
+  (`alerting`, `alerting_args`, `database_connection_pool_limit`,
+  `database_connection_timeout`, `disable_env_credential_login`, `email_settings`,
+  `enable_public_model_hub`, `health_check_interval`, `mcp_internal_ip_ranges`,
+  `store_model_in_db`, `ui_access_mode`, `user_header_mappings`), so none stops
+  applying. The same run showed no global `drop_params`, no string fallbacks, no failed
+  migrations and no invalid indexes.
+- **Rust router core** (v1.110, #50178): always on, and a config it declines fails at
+  startup. It supports `usage-based-routing-v2`.
+- **Migrations: 222 → 269**, none removed. (The first review counted 268; ghcr rebuilt
+  the `v1.113.6` tag on 2026-12-17 03:43 UTC, digest `sha256:db53654f…`, proxy-extras
+  0.4.123.post2, and `--check` on 2026-12-18 found 47 new. Re-reviewed that day: the
+  result below still holds.) On pre-existing tables they only add
+  columns (`ADD COLUMN IF NOT EXISTS`, nullable or with a default), including one on
+  `LiteLLM_EndUserTable` (`spend_reset_window`). The customer-hierarchy renames and drops
+  touch only tables those same migrations create. Two build indexes `CONCURRENTLY`.
+  Upstream moved the source to `litellm/proxy-extras/`, but the image still installs into
+  `python3.13/site-packages`, so `MIG_DIR` and `MIG_CMD` hold. `--check` proves it.
+- **Non-root image** (v1.111, UID 65532): config loads from S3 into memory, and the ECS
+  task sets no user.
+- Not used here: the disk cache, MCP, guardrails, the `/watsonx`, `/langfuse` and
+  `/typesafe` pass-through routes, FOCUS exports, client `vertex_location`.
+
+**After the upgrade, also watch:**
+
+- **Bedrock throttling.** Claude requests with no `max_tokens` now ask for the model's
+  `max_output_tokens` (64k–128k on ours) instead of 4096 (v1.109). Bedrock quota
+  reserves `max_tokens` up front. `DEFAULT_ANTHROPIC_CHAT_MAX_TOKENS` only covers models
+  missing from the cost map, so it does not help here. If throttling rises, set a
+  per-deployment `max_tokens`.
+- **SSO sign-in** now links to an unlinked user only on an exact, verified email match
+  (v1.111). `LITELLM_EMAIL_FALLBACK_LINKS_ANY_USER=true` restores the old behaviour.
+- **Errors change class:** 401 and 404 become `AuthenticationError` and
+  `NotFoundError`, and 403 becomes `PermissionDeniedError`. A stalled stream returns 408
+  instead of 500.
+- **Rollback is one-way in practice.** From v1.110, spend is charged through the
+  `LiteLLM_SpendLogDelivery` queue. An older image ignores rows still pending there, so a
+  rollback can lose their spend. Restore the snapshot rather than just swapping the image.
+
+**Customer Management (v1.111+) is not a replacement for the Open WebUI budgets.** It
+is a separate org → team → member hierarchy, identified by
+`x-litellm-customer-org-alias` and member headers or JWT claims. It auto-registers
+first-time members on the org's default budget, which is the gap the explicit
+`budget_id` linking above works around. But without an Enterprise license it is capped
+at 5 orgs, 5 teams per org and 5 members per team (#51687). Past the cap, requests still
+work but new members are not tracked, so no budget applies. The existing end-user
+customers keep working unchanged.
+
+Fixes this brings that matter here:
+
+- Redis connection count no longer climbs every 10 minutes (v1.113, #34871).
+- About 40 KiB less worker memory growth per request (v1.110).
+- Requests on pooled keep-alive connections no longer get dropped when workers recycle
+  (v1.113, #53882).
+- SSO no longer redirects to `http://` behind TLS (#52213), so `PROXY_BASE_URL` in
+  `config.yaml` may no longer be needed. Leave it until that is verified.
+
+#### drop_params
+
+`drop_params` drops only what LiteLLM *knows* a model does not support. It does not
+drop everything. For each request LiteLLM takes the OpenAI-standard parameters the
+caller set and compares them with that provider's supported list for that model
+(`get_supported_openai_params`). With `drop_params` off, any parameter missing from the
+list fails with "does not support parameters: [...]". With it on, those parameters are
+removed silently and the request goes ahead. Supported parameters are never dropped.
+`user`, `stream`, `stream_options` and `max_retries` are never checked. Provider-specific
+parameters LiteLLM doesn't treat as OpenAI-standard pass through either way.
+`additional_drop_params: [...]` drops named parameters even when they are supported.
+
+It can be set at three levels, and any one set to true wins: `litellm_settings.drop_params`
+(global), a deployment's `litellm_params.drop_params`, or the request body. A global
+`true` cannot be turned off for one model.
+
+This repo sets it per model, not globally, because a global `true` cannot be turned
+off for one model. Since 2026-12-17 the policy is broad but per model: on for every
+Claude, GPT and newer Gemini deployment, which are the families whose parameter support
+keeps changing upstream and which Claude Code and Codex send provider-specific settings
+to. Off for the rest, so a mismatch there still fails loudly.
+
+The cost is that dropping changes behaviour without saying so. For example, since
+v1.108.24 `reasoning_effort: "none"` on Opus 5.5 and Fable returns 400 without
+`drop_params`. With it, the parameter is dropped and the model thinks at its default
+level, which is billed. When a user reports that a setting such as `temperature` has
+no effect on one of these models, check whether LiteLLM is dropping it. The
+v1.109 change that makes Claude Code and Codex honour `drop_params: false` applies only
+when it is set to false explicitly. This repo leaves it unset.
+
+## Checking the live gateway
+
+- **Admin API:** export an admin key as `LITELLM_ADMIN_KEY` in the shell. Don't paste it
+  into chat or into files in the repo. `GET /model/info` returns full `litellm_params`,
+  including `drop_params` and `rpm`. The read-only admin MCP and `/v2/model/info` hide
+  them. `/config/list` returns only UI-managed keys, so use `scripts/check-db-settings.sh`
+  to see every stored setting name.
+- **Model changes take effect within about 30 seconds**
+  (`PROXY_CONFIG_RELOAD_INTERVAL_SECONDS`). Re-read after that before deciding a change
+  failed.
+- **Spend logs** (`/spend/logs/v2`) need `start_date` and `end_date`. The end date is
+  exclusive, so a single day is `start_date=D&end_date=D+1`. Results stop at 10,000
+  rows (about one day). Rows can contain raw control characters, which `jq` rejects;
+  parse them with Python's `json.loads(..., strict=False)`. Request bodies are not
+  stored, so parameter usage can't be read from them.
+- **Customer spend after an upgrade:** don't send test requests as a real customer.
+  Take the end users active since the rollout from the spend logs, read
+  `/customer/info` for each, and read it again a minute later.
+- **Middleware streaming:** `POST /bedrock/model/<model>/converse-stream` goes to the
+  middleware (target group `litellm-stack-3000`). Expect `messageStart`,
+  `contentBlockDelta` events and `messageStop`.
+- **Release notes:** read the curated pages at
+  `https://docs.litellm.ai/release_notes/vX.Y.Z/vX-Y-Z.md` (`:::danger Breaking Changes`
+  blocks), not the GitHub PR lists.
+- **Shell gotchas:** zsh reads `$VAR:latest` as a modifier, so write `${VAR}:latest`.
+  `check-db-settings.sh` embeds Python in `$(cat <<'EOF' …)`, where an apostrophe in a
+  comment breaks the bash parse, so run `bash -n` after editing it.
+- **Who runs what:** if an AI agent runs these checks, its auto mode blocks commands that
+  change production (`upgrade-litellm.sh --to …`, `check-db-settings.sh`,
+  `PATCH /model/{id}/update`). A person runs those and the agent reads the output.
+  `--check`, read-only AWS calls and API reads are allowed.
+
 ## Known gaps
 
 - Only the LiteLLM image is handled. The middleware image is unchanged and still
   deploys as `middleware:latest`, which is not pinned.
 - ECS only. The EKS path in the stack is untouched.
-- The migrations path is hardcoded to `python3.13` (still correct on v1.108.31). The
+- The migrations path is hardcoded to `python3.13` (still correct on v1.113.6). The
   script now aborts if either image lists no migrations there, rather than treating
   that as "nothing to apply".
 - The migration task runs the target image's `prisma migrate deploy`. It does not
@@ -396,3 +624,24 @@ where param_name in ('router_settings', 'litellm_settings', 'general_settings');
 - `tf-env.sh` duplicates the `TF_VAR_*` exports that `deploy.sh` does inline. Adding a
   stack variable means updating both; `tf-env.sh` fails loudly if the stack grows a
   required variable it does not export.
+- **Follow-ups from the v1.113.6 upgrade:**
+  - `upgrade-litellm.sh` defaults to `--to lts`. Off LTS, a bare `--check` resolves
+    `lts` (v1.108.x) and reports a downgrade, so always pass `--to`. Change the default
+    to `main-stable` or make the target mandatory. The LTS pilot ends 2026-12-31.
+  - Split `middleware/requirements.txt` into a short `requirements.in` (the 14 packages
+    actually used) and a generated, pinned `requirements.txt` (`pip-compile` or
+    `uv pip compile`), and update it on a schedule. Test each update against a test
+    endpoint (`converse` and `converse-stream`, see "Checking the live gateway") before
+    pushing `latest`. The old `test-middleware-*.py` scripts were removed on 2026-12-18
+    and are in git history if wanted.
+    The pins hold back security fixes (`cryptography`, `urllib3`, `requests`,
+    `aiohttp`, `PyJWT`), and the `python:3.11-slim` base image still floats.
+  - `PROXY_BASE_URL` in `config/config.yaml` works around SSO redirecting to `http://`
+    behind TLS, which upstream fixed in #52213. Test SSO without it before removing it.
+  - `deepseek-v4-flash` returns its catalog-derived `model_info` fields
+    (`litellm_provider`, `key`) inconsistently between reads. Look into it if spend or
+    pricing for it looks wrong.
+  - `claude-fable-5-2` needs its Bedrock Marketplace agreement accepted (see "Leaving
+    LTS").
+  - `litellm-migrate-admin:17` and `:19` are registered but unused, left by earlier
+    runs. They can be deregistered.

@@ -2,10 +2,10 @@
 # Change the pinned LiteLLM version on an existing ECS deployment.
 #
 #   ./upgrade-litellm.sh --check                 # resolve the target, report drift, exit
-#   ./upgrade-litellm.sh --to v1.108.31          # full upgrade to an explicit version
+#   ./upgrade-litellm.sh --to v1.113.6           # full upgrade to an explicit version
 #   ./upgrade-litellm.sh --to lts                # resolve lts (the default) to its version first
 #   ./upgrade-litellm.sh --to main-stable        # same, for the main-stable channel
-#   ./upgrade-litellm.sh --to v1.108.31 --yes    # skip the confirmation prompt
+#   ./upgrade-litellm.sh --to v1.113.6 --yes     # skip the confirmation prompt
 #
 # Use this instead of ./deploy.sh for a version bump. deploy.sh is the install /
 # full-reconcile path: it rebuilds and pushes middleware:latest unconditionally (even
@@ -349,9 +349,15 @@ if [ "$PENDING_COUNT" -gt 0 ] && ! $SKIP_MIGRATE; then
             logConfiguration:{logDriver:"awslogs", options:{
                 "awslogs-group":$lg, "awslogs-region":$region,
                 "awslogs-stream-prefix":"migrate-admin"}}}]}')"
-    aws ecs register-task-definition --cli-input-json "$MIG_TASK_JSON" >/dev/null
-    MIG_REV="$(aws ecs list-task-definitions --family-prefix "$MIGRATE_FAMILY" --sort DESC \
-        --max-items 1 --query 'taskDefinitionArns[0]' --output text)"
+    # Take the ARN from the registration itself. A list-task-definitions --max-items 1
+    # lookup breaks on AWS CLI 2.44+, which appends a "None" next-token line to text
+    # output, so run-task got "arn...:19\nNone" and failed with "Invalid revision number".
+    MIG_REV="$(aws ecs register-task-definition --cli-input-json "$MIG_TASK_JSON" \
+        --query 'taskDefinition.taskDefinitionArn' --output text)"
+    case "$MIG_REV" in
+        arn:aws:ecs:*:task-definition/"$MIGRATE_FAMILY":[0-9]*) ;;
+        *) die "could not register the $MIGRATE_FAMILY task definition (got: $MIG_REV)" ;;
+    esac
     info "registered ${MIG_REV##*/}"
 
     MIG_CMD='cd /app/.venv/lib/python3.13/site-packages/litellm_proxy_extras \
