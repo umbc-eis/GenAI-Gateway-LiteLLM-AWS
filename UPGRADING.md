@@ -570,6 +570,38 @@ no effect on one of these models, check whether LiteLLM is dropping it. The
 v1.109 change that makes Claude Code and Codex honour `drop_params: false` applies only
 when it is set to false explicitly. This repo leaves it unset.
 
+## Checking the live gateway
+
+- **Admin API:** export an admin key as `LITELLM_ADMIN_KEY` in the shell. Don't paste it
+  into chat or into files in the repo. `GET /model/info` returns full `litellm_params`,
+  including `drop_params` and `rpm`. The read-only admin MCP and `/v2/model/info` hide
+  them. `/config/list` returns only UI-managed keys, so use `scripts/check-db-settings.sh`
+  to see every stored setting name.
+- **Model changes take effect within about 30 seconds**
+  (`PROXY_CONFIG_RELOAD_INTERVAL_SECONDS`). Re-read after that before deciding a change
+  failed.
+- **Spend logs** (`/spend/logs/v2`) need `start_date` and `end_date`. The end date is
+  exclusive, so a single day is `start_date=D&end_date=D+1`. Results stop at 10,000
+  rows (about one day). Rows can contain raw control characters, which `jq` rejects;
+  parse them with Python's `json.loads(..., strict=False)`. Request bodies are not
+  stored, so parameter usage can't be read from them.
+- **Customer spend after an upgrade:** don't send test requests as a real customer.
+  Take the end users active since the rollout from the spend logs, read
+  `/customer/info` for each, and read it again a minute later.
+- **Middleware streaming:** `POST /bedrock/model/<model>/converse-stream` goes to the
+  middleware (target group `litellm-stack-3000`). Expect `messageStart`,
+  `contentBlockDelta` events and `messageStop`.
+- **Release notes:** read the curated pages at
+  `https://docs.litellm.ai/release_notes/vX.Y.Z/vX-Y-Z.md` (`:::danger Breaking Changes`
+  blocks), not the GitHub PR lists.
+- **Shell gotchas:** zsh reads `$VAR:latest` as a modifier, so write `${VAR}:latest`.
+  `check-db-settings.sh` embeds Python in `$(cat <<'EOF' …)`, where an apostrophe in a
+  comment breaks the bash parse, so run `bash -n` after editing it.
+- **Who runs what:** if an AI agent runs these checks, its auto mode blocks commands that
+  change production (`upgrade-litellm.sh --to …`, `check-db-settings.sh`,
+  `PATCH /model/{id}/update`). A person runs those and the agent reads the output.
+  `--check`, read-only AWS calls and API reads are allowed.
+
 ## Known gaps
 
 - Only the LiteLLM image is handled. The middleware image is unchanged and still
@@ -591,3 +623,24 @@ when it is set to false explicitly. This repo leaves it unset.
 - `tf-env.sh` duplicates the `TF_VAR_*` exports that `deploy.sh` does inline. Adding a
   stack variable means updating both; `tf-env.sh` fails loudly if the stack grows a
   required variable it does not export.
+- **Follow-ups from the v1.113.6 upgrade:**
+  - `upgrade-litellm.sh` defaults to `--to lts`. Off LTS, a bare `--check` resolves
+    `lts` (v1.108.x) and reports a downgrade, so always pass `--to`. Change the default
+    to `main-stable` or make the target mandatory. The LTS pilot ends 2026-12-31.
+  - Split `middleware/requirements.txt` into a short `requirements.in` (the 14 packages
+    actually used) and a generated, pinned `requirements.txt` (`pip-compile` or
+    `uv pip compile`), and update it on a schedule. Test each update against a test
+    endpoint (`converse` and `converse-stream`, see "Checking the live gateway") before
+    pushing `latest`. The old `test-middleware-*.py` scripts were removed on 2026-12-18
+    and are in git history if wanted.
+    The pins hold back security fixes (`cryptography`, `urllib3`, `requests`,
+    `aiohttp`, `PyJWT`), and the `python:3.11-slim` base image still floats.
+  - `PROXY_BASE_URL` in `config/config.yaml` works around SSO redirecting to `http://`
+    behind TLS, which upstream fixed in #52213. Test SSO without it before removing it.
+  - `deepseek-v4-flash` returns its catalog-derived `model_info` fields
+    (`litellm_provider`, `key`) inconsistently between reads. Look into it if spend or
+    pricing for it looks wrong.
+  - `claude-fable-5-2` needs its Bedrock Marketplace agreement accepted (see "Leaving
+    LTS").
+  - `litellm-migrate-admin:17` and `:19` are registered but unused, left by earlier
+    runs. They can be deregistered.
