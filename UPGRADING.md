@@ -397,7 +397,8 @@ gateway and through the middleware (`converse-stream`), `/v1/messages/count_toke
 returned 200, and `/customer/list` returned 50 rows. Spend logs kept arriving after the
 rollout, and active customers' spend rose within seconds of their requests, so the
 `LiteLLM_SpendLogDelivery` path works. Free storage stayed at 79.8 GiB. Database
-connections peaked at 94 while old and new tasks overlapped, then returned to about 50.
+connections peaked at 94 while old and new tasks overlapped, then returned to about 50. `scripts/check-db-settings.sh` was clean afterwards: no invalid
+indexes, no unresolved failed migrations, and the same 12 stored `general_settings` keys.
 
 **`claude-fable-5-2` returns 403 from Bedrock. The upgrade did not cause this.** AWS
 Marketplace refuses the call because the task role lacks `aws-marketplace:Subscribe`,
