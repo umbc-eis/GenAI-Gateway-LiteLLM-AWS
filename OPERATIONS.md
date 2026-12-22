@@ -188,3 +188,50 @@ Snapshot first, run it in a transaction, and confirm that `SUM(spend)` and
 `spend = 0` / `successful_requests = 0` conditions: unknown-key rows that carry real
 spend exist (most likely master-key traffic, which has no virtual-key row). Run it
 the way UPGRADING.md describes one-off database access.
+
+## Bedrock spend cap
+
+Two AWS-side backstops sit behind LiteLLM's own budgets, in case those are bypassed
+(compromised proxy, stolen task-role credentials) or someone else in the account calls
+Bedrock.
+
+**1. Alerts, in this account.** `scripts/bedrock-spend-guard.sh apply` (and `status`)
+manages them. They live outside tofu because neither the AWS provider nor CloudFormation
+can create AI cost budgets yet. Settings are in `.env`: `BEDROCK_SPEND_ALERT_EMAILS`, and
+`BEDROCK_DAILY_LIMIT_USD` (default 1000).
+
+- AI cost budget `litellm-stack-bedrock-daily-cap`: daily (resets 00:00 UTC), list
+  price, token-priced Bedrock inference by any caller in the account, Mantle included.
+  AWS updates it within minutes. Classic budgets lag 8–12 hours.
+- Alerts at 50%, 80% and 100% go to SNS topic `litellm-stack-bedrock-spend-alerts` and
+  on to email. Every subscriber has to click the AWS confirmation link; `status` shows
+  any who haven't.
+- AWS requires an AI budget's filter to be exactly `RECORD_TYPE` contains `Usage` AND a
+  usage type group (`Bedrock: Inference Model (Token)`). A member-account AI budget
+  can't have actions: `CreateBudgetAction` returns "Budgets Actions do not support
+  accelerated cost budgets".
+
+**2. The hard stop, in the management account.** This is an AI cost budget with the
+**Block Amazon Bedrock** action, set up in the console (Billing and Cost Management →
+Budgets → Create budget → Customize (advanced) → AI cost budget):
+
+- Service Amazon Bedrock, all models, linked account 970547376696 only (no other filter,
+  or blocking isn't offered), daily, $1,000, public on-demand cost, alerts to the same
+  addresses, and at 100% choose *Block Amazon Bedrock*.
+- At the limit, AWS Budgets flips its own SCP (`budgets:managed`) to deny new inference
+  (`bedrock:InvokeModel*`, `bedrock:CreateModelInvocationJob`,
+  `bedrock-mantle:CreateInference`) for every principal and credential type in the
+  account. The block lifts on its own at the next daily period, or sooner if the
+  limit is raised. AWS says blocking starts within minutes, and anything spent in that
+  window is still billed.
+- Keep `BEDROCK_DAILY_LIMIT_USD` equal to this limit, so the 100% email arrives as the
+  block fires.
+
+**Who may call Bedrock** is limited by the SCP `bedrock-litellm-only`
+(`org-policies/scp-bedrock-litellm-only.json`), attached directly to this
+account: only `litellm-stack-ecs-task-role` can invoke Bedrock, and nobody can use
+Bedrock API keys. Lifting it means editing the SCP in the management account.
+
+For scale: in the 30 days to 2026-12-22, Bedrock spend averaged $54/day and peaked at
+$158 (2026-12-17). Cost Explorer shows it as one service per model, such as "Claude
+Opus 5.5 (Amazon Bedrock Edition)", not only as "Amazon Bedrock".
