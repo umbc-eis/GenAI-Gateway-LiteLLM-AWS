@@ -1,0 +1,52 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "OnlyLiteLLMUsesBedrock",
+      "Effect": "Deny",
+      "Action": [
+        "bedrock:Invoke*",
+        "bedrock:Retrieve*",
+        "bedrock:AgenticRetrieve*",
+        "bedrock:Rerank",
+        "bedrock:ApplyGuardrail",
+        "bedrock:GenerateQuery",
+        "bedrock:OptimizePrompt",
+        "bedrock:SelectModel",
+        "bedrock:DetectGeneratedContent",
+        "bedrock:StartFlowExecution",
+        "bedrock:StartIngestionJob",
+        "bedrock:StartAutomatedReasoningPolicy*",
+        "bedrock:Create*Job",
+        "bedrock:CreateProvisionedModelThroughput",
+        "bedrock:UpdateProvisionedModelThroughput",
+        "bedrock:CreateCustomModelDeployment",
+        "bedrock:CreateMarketplaceModelEndpoint",
+        "bedrock:RegisterMarketplaceModelEndpoint",
+        "bedrock:CreateAnthropicSession",
+        "bedrock:SendAnthropicSessionEvents",
+        "bedrock-mantle:CreateInference",
+        "bedrock-mantle:CreateFineTuningJob",
+        "bedrock-mantle:CreateReservation",
+        "bedrock-mantle:UpdateReservation",
+        "bedrock-mantle:CreateCustomizedModel",
+        "bedrock-agentcore:*"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "ArnNotLike": {
+          "aws:PrincipalArn": "arn:aws:iam::970547376696:role/litellm-stack-ecs-task-role"
+        }
+      }
+    },
+    {
+      "Sid": "NoBedrockApiKeys",
+      "Effect": "Deny",
+      "Action": [
+        "bedrock:CallWithBearerToken",
+        "bedrock-mantle:CallWithBearerToken"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
